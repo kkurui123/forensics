@@ -705,21 +705,22 @@ class _SupervisorFinalReviewScreenState
           actions: [
             TextButton(
               onPressed: () async {
+                final scaffoldMessenger = ScaffoldMessenger.of(context);
+
                 await Clipboard.setData(
                   ClipboardData(text: _buildDownloadContent()),
                 );
 
-                if (context.mounted) {
-                  Navigator.of(context).pop();
+                if (!context.mounted) {
+                  return;
                 }
 
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Report copied to clipboard.'),
-                    ),
-                  );
-                }
+                Navigator.of(context).pop();
+                scaffoldMessenger.showSnackBar(
+                  const SnackBar(
+                    content: Text('Report copied to clipboard.'),
+                  ),
+                );
               },
               child: const Text('Copy report'),
             ),
