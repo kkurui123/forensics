@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
+import '../widgets/profile_avatar.dart';
 
 class GuardManagementScreen extends StatefulWidget {
   const GuardManagementScreen({super.key});
@@ -12,18 +13,26 @@ class GuardManagementScreen extends StatefulWidget {
 class _GuardManagementScreenState extends State<GuardManagementScreen> {
   final TextEditingController _searchController = TextEditingController();
 
-  List<Map<String, dynamic>> _users = [];
-  List<Map<String, dynamic>> _filteredUsers = [];
+  List<Map<String, dynamic>> _guards = [];
+  List<Map<String, dynamic>> _filteredGuards = [];
 
   bool _isLoading = true;
   String? _errorMessage;
 
-  String? _busyUserId;
+  String? _busyGuardId;
+
+  final List<String> _zones = [
+    'Gate A',
+    'Gate B',
+    'Gate C',
+    'Gate D',
+    'Gate E',
+  ];
 
   @override
   void initState() {
     super.initState();
-    _loadUsers();
+    _loadGuards();
   }
 
   @override
@@ -32,22 +41,22 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
     super.dispose();
   }
 
-  Future<void> _loadUsers() async {
+  Future<void> _loadGuards() async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final users = await ApiService.instance.getAdminUsers();
+      final guards = await ApiService.instance.getSupervisorGuards();
 
       if (!mounted) {
         return;
       }
 
       setState(() {
-        _users = users;
-        _filteredUsers = List<Map<String, dynamic>>.from(users);
+        _guards = guards;
+        _filteredGuards = List<Map<String, dynamic>>.from(guards);
         _isLoading = false;
       });
     } catch (error) {
@@ -57,7 +66,7 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
 
       final message = error is ApiException
           ? error.message
-          : 'Could not load users. Please try again.';
+          : 'Could not load guards. Please try again.';
 
       setState(() {
         _errorMessage = message;
@@ -66,63 +75,120 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
     }
   }
 
-  void _filterUsers(String value) {
+  void _filterGuards(String value) {
     final query = value.trim().toLowerCase();
 
     setState(() {
       if (query.isEmpty) {
-        _filteredUsers = List<Map<String, dynamic>>.from(_users);
+        _filteredGuards = List<Map<String, dynamic>>.from(_guards);
       } else {
-        _filteredUsers = _users.where((user) {
-          final name = (user['full_name'] ?? '').toString().toLowerCase();
-          final email = (user['email'] ?? '').toString().toLowerCase();
-          final phone = (user['phone'] ?? '').toString().toLowerCase();
-          final zone = (user['zone'] ?? '').toString().toLowerCase();
-          final role = (user['role'] ?? '').toString().toLowerCase();
+        _filteredGuards = _guards.where((guard) {
+          final name = (guard['full_name'] ?? '').toString().toLowerCase();
+          final email = (guard['email'] ?? '').toString().toLowerCase();
+          final phone = (guard['phone'] ?? '').toString().toLowerCase();
+          final zone = (guard['zone'] ?? '').toString().toLowerCase();
 
           return name.contains(query) ||
               email.contains(query) ||
               phone.contains(query) ||
-              zone.contains(query) ||
-              role.contains(query);
+              zone.contains(query);
         }).toList();
       }
     });
   }
 
-  Future<void> _updateUser(
-    Map<String, dynamic> user,
-    Future<Map<String, dynamic>> Function() action,
-  ) async {
-    final userId = (user['id'] ?? '').toString();
+  Future<void> _changeZone(Map<String, dynamic> guard) async {
+    final guardId = (guard['id'] ?? '').toString();
+    final currentZone = (guard['zone'] ?? '').toString();
+
+    final selectedZone = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        return SimpleDialog(
+          title: const Text('Change Zone'),
+          children: _zones.map((zone) {
+            return SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, zone),
+              child: Text(zone),
+            );
+          }).toList(),
+        );
+      },
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    if (selectedZone == null || selectedZone == currentZone) {
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Change zone'),
+          content: Text(
+            'Change this guard’s zone from '
+            '${currentZone.isEmpty ? 'No zone' : currentZone} '
+            'to $selectedZone?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Change zone'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    if (confirmed != true) {
+      return;
+    }
 
     setState(() {
-      _busyUserId = userId;
+      _busyGuardId = guardId;
     });
 
     try {
-      final updated = await action();
+      final updated = await ApiService.instance.updateGuardZone(
+        guardId,
+        selectedZone,
+      );
 
       if (!mounted) {
         return;
       }
 
       setState(() {
-        final index = _users.indexWhere(
-          (item) => (item['id'] ?? '').toString() == userId,
+        final index = _guards.indexWhere(
+          (item) => (item['id'] ?? '').toString() == guardId,
         );
 
         if (index != -1) {
-          _users[index] = updated;
+          _guards[index] = updated;
         }
 
-        _filterUsers(_searchController.text);
-        _busyUserId = null;
+        _filterGuards(_searchController.text);
+        _busyGuardId = null;
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('User updated successfully.'),
+        SnackBar(
+          content: Text(
+            'Zone changed to $selectedZone. '
+            'The guard has been notified.',
+          ),
         ),
       );
     } catch (error) {
@@ -132,10 +198,10 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
 
       final message = error is ApiException
           ? error.message
-          : 'Could not update this user. Please try again.';
+          : 'Could not change the guard zone.';
 
       setState(() {
-        _busyUserId = null;
+        _busyGuardId = null;
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -146,97 +212,6 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
     }
   }
 
-  Future<void> _toggleSuspension(Map<String, dynamic> user) async {
-    final isSuspended = user['is_suspended'] == true;
-
-    final confirmed = await _confirmAction(
-      title: isSuspended ? 'Activate user' : 'Suspend user',
-      message: isSuspended
-          ? 'Activate this account and allow it to sign in again?'
-          : 'Suspend this account and block access to SecureChat?',
-      confirmLabel: isSuspended ? 'Activate' : 'Suspend',
-    );
-
-    if (confirmed != true) {
-      return;
-    }
-
-    await _updateUser(
-      user,
-      () => isSuspended
-          ? ApiService.instance.activateUser(
-              (user['id'] ?? '').toString(),
-            )
-          : ApiService.instance.suspendUser(
-              (user['id'] ?? '').toString(),
-            ),
-    );
-  }
-
-  Future<void> _changeRole(
-    Map<String, dynamic> user,
-    String role,
-  ) async {
-    final currentRole = (user['role'] ?? '').toString().toUpperCase();
-
-    if (currentRole == role) {
-      return;
-    }
-
-    final confirmed = await _confirmAction(
-      title: role == 'ADMIN' ? 'Make administrator' : 'Make Guard',
-      message: role == 'ADMIN'
-          ? 'Give this user administrator privileges?'
-          : 'Change this user to a Guard account?',
-      confirmLabel: 'Confirm',
-    );
-
-    if (confirmed != true) {
-      return;
-    }
-
-    await _updateUser(
-      user,
-      () => ApiService.instance.changeUserRole(
-        (user['id'] ?? '').toString(),
-        role,
-      ),
-    );
-  }
-
-  Future<bool?> _confirmAction({
-    required String title,
-    required String message,
-    required String confirmLabel,
-    bool isDangerous = false,
-  }) {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(title),
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: isDangerous
-                    ? const Color(0xFFEF5350)
-                    : const Color(0xFF1E88E5),
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(confirmLabel),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -244,7 +219,7 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF1E88E5),
         foregroundColor: Colors.white,
-        title: const Text('User Management'),
+        title: const Text('Guard Management'),
       ),
       body: Column(
         children: [
@@ -252,9 +227,9 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: TextField(
               controller: _searchController,
-              onChanged: _filterUsers,
+              onChanged: _filterGuards,
               decoration: InputDecoration(
-                hintText: 'Search by name, role, zone, email, or phone',
+                hintText: 'Search by name, zone, email, or phone',
                 prefixIcon: const Icon(
                   Icons.search_rounded,
                   color: Color(0xFF1E88E5),
@@ -269,7 +244,7 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
                         ),
                         onPressed: () {
                           _searchController.clear();
-                          _filterUsers('');
+                          _filterGuards('');
                         },
                       ),
                 filled: true,
@@ -286,13 +261,13 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
             child: Row(
               children: [
                 const Icon(
-                  Icons.manage_accounts_rounded,
+                  Icons.shield_rounded,
                   size: 18,
                   color: Color(0xFF1E88E5),
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${_filteredUsers.length} users',
+                  '${_filteredGuards.length} guards',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -301,13 +276,13 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
                 ),
                 const Spacer(),
                 IconButton(
-                  tooltip: 'Refresh users',
+                  tooltip: 'Refresh guards',
                   icon: const Icon(
                     Icons.refresh_rounded,
                     size: 20,
                     color: Color(0xFF1E88E5),
                   ),
-                  onPressed: _isLoading ? null : _loadUsers,
+                  onPressed: _isLoading ? null : _loadGuards,
                 ),
               ],
             ),
@@ -359,7 +334,7 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: _loadUsers,
+                onPressed: _loadGuards,
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('Try again'),
               ),
@@ -369,7 +344,7 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
       );
     }
 
-    if (_filteredUsers.isEmpty) {
+    if (_filteredGuards.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -383,7 +358,7 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
               ),
               SizedBox(height: 16),
               Text(
-                'No users found',
+                'No guards found',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -392,7 +367,7 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
               ),
               SizedBox(height: 8),
               Text(
-                'Try another name, role, zone, email, or phone number.',
+                'Try another name, zone, email, or phone number.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Color(0xFF78909C),
@@ -406,19 +381,17 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
 
     return RefreshIndicator(
       color: const Color(0xFF1E88E5),
-      onRefresh: _loadUsers,
+      onRefresh: _loadGuards,
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        itemCount: _filteredUsers.length,
+        itemCount: _filteredGuards.length,
         itemBuilder: (context, index) {
-          final user = _filteredUsers[index];
+          final guard = _filteredGuards[index];
 
-          return _UserManagementCard(
-            user: user,
-            isBusy: _busyUserId == (user['id'] ?? '').toString(),
-            onToggleSuspension: () => _toggleSuspension(user),
-            onMakeAdmin: () => _changeRole(user, 'ADMIN'),
-            onMakeGuard: () => _changeRole(user, 'GUARD'),
+          return _GuardCard(
+            guard: guard,
+            isBusy: _busyGuardId == (guard['id'] ?? '').toString(),
+            onChangeZone: () => _changeZone(guard),
           );
         },
       ),
@@ -426,76 +399,30 @@ class _GuardManagementScreenState extends State<GuardManagementScreen> {
   }
 }
 
-class _UserManagementCard extends StatelessWidget {
-  const _UserManagementCard({
-    required this.user,
+class _GuardCard extends StatelessWidget {
+  const _GuardCard({
+    required this.guard,
     required this.isBusy,
-    required this.onToggleSuspension,
-    required this.onMakeAdmin,
-    required this.onMakeGuard,
+    required this.onChangeZone,
   });
 
-  final Map<String, dynamic> user;
+  final Map<String, dynamic> guard;
   final bool isBusy;
-  final VoidCallback onToggleSuspension;
-  final VoidCallback onMakeAdmin;
-  final VoidCallback onMakeGuard;
+  final VoidCallback onChangeZone;
 
-  String get _name => (user['full_name'] ?? user['name'] ?? 'User').toString();
+  String get _name =>
+      (guard['full_name'] ?? guard['name'] ?? 'Guard').toString();
 
-  String get _email => (user['email'] ?? '').toString();
+  String get _email => (guard['email'] ?? '').toString();
 
-  String get _phone => (user['phone'] ?? user['phone_number'] ?? '').toString();
+  String get _phone =>
+      (guard['phone'] ?? guard['phone_number'] ?? '').toString();
 
-  String get _zone => (user['zone'] ?? '').toString();
+  String get _zone => (guard['zone'] ?? '').toString();
 
-  String get _role => (user['role'] ?? 'GUARD').toString().toUpperCase();
+  String get _photoUrl => (guard['profile_photo_url'] ?? '').toString();
 
-  bool get _isSuspended => user['is_suspended'] == true;
-
-  String get _photoUrl => (user['profile_photo_url'] ?? '').toString();
-
-  String get _initial {
-    final name = _name.trim();
-
-    return name.isEmpty ? 'U' : name[0].toUpperCase();
-  }
-
-  Widget _buildAvatar() {
-    if (_photoUrl.isEmpty) {
-      return Center(
-        child: Text(
-          _initial,
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF1E88E5),
-          ),
-        ),
-      );
-    }
-
-    final fullUrl = _photoUrl.startsWith('http')
-        ? _photoUrl
-        : 'https://securechat-dp0j.onrender.com$_photoUrl';
-
-    return Image.network(
-      fullUrl,
-      fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) {
-        return Center(
-          child: Text(
-            _initial,
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF1E88E5),
-            ),
-          ),
-        );
-      },
-    );
-  }
+  bool get _isSuspended => guard['is_suspended'] == true;
 
   @override
   Widget build(BuildContext context) {
@@ -517,16 +444,10 @@ class _UserManagementCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFE3F2FD),
-                  shape: BoxShape.circle,
-                ),
-                child: ClipOval(
-                  child: _buildAvatar(),
-                ),
+              ProfileAvatar(
+                name: _name,
+                photoUrl: _photoUrl,
+                radius: 28,
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -567,54 +488,27 @@ class _UserManagementCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Column(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _role == 'ADMIN'
-                          ? const Color(0xFFE8F5E9)
-                          : const Color(0xFFE3F2FD),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      _role,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: _role == 'ADMIN'
-                            ? const Color(0xFF2E7D32)
-                            : const Color(0xFF1E88E5),
-                      ),
-                    ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: _isSuspended
+                      ? const Color(0xFFFFEBEE)
+                      : const Color(0xFFE8F5E9),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  _isSuspended ? 'SUSPENDED' : 'ACTIVE',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _isSuspended
+                        ? const Color(0xFFC62828)
+                        : const Color(0xFF2E7D32),
                   ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _isSuspended
-                          ? const Color(0xFFFFEBEE)
-                          : const Color(0xFFE8F5E9),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      _isSuspended ? 'SUSPENDED' : 'ACTIVE',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: _isSuspended
-                            ? const Color(0xFFC62828)
-                            : const Color(0xFF2E7D32),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           ),
@@ -629,7 +523,7 @@ class _UserManagementCard extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  _zone,
+                  _zone.isEmpty ? 'No zone assigned' : _zone,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -653,78 +547,33 @@ class _UserManagementCard extends StatelessWidget {
               ),
             )
           else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _ActionButton(
-                  icon: _isSuspended
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.block_rounded,
-                  label: _isSuspended ? 'Activate' : 'Suspend',
-                  color: _isSuspended
-                      ? const Color(0xFF2E7D32)
-                      : const Color(0xFFEF6C00),
-                  onTap: onToggleSuspension,
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onChangeZone,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF1E88E5),
+                  side: BorderSide(
+                    color: const Color(0xFF1E88E5).withValues(alpha: 0.4),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
-                if (_role != 'ADMIN')
-                  _ActionButton(
-                    icon: Icons.admin_panel_settings_outlined,
-                    label: 'Make Admin',
-                    color: const Color(0xFF1E88E5),
-                    onTap: onMakeAdmin,
+                icon: const Icon(
+                  Icons.location_on_rounded,
+                  size: 18,
+                ),
+                label: const Text(
+                  'Change Zone',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
-                if (_role != 'GUARD')
-                  _ActionButton(
-                    icon: Icons.person_outline,
-                    label: 'Make Guard',
-                    color: const Color(0xFF546E7A),
-                    onTap: onMakeGuard,
-                  ),
-              ],
+                ),
+              ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: color,
-        side: BorderSide(
-          color: color.withValues(alpha: 0.4),
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-      ),
-      icon: Icon(
-        icon,
-        size: 18,
-      ),
-      label: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-        ),
       ),
     );
   }

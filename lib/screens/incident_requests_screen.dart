@@ -308,8 +308,6 @@ class _IncidentCard extends StatelessWidget {
   final VoidCallback onReject;
   final String Function(String value) formatDate;
 
-  String get _id => (incident['id'] ?? '').toString();
-
   String get _reportType =>
       (incident['report_type'] ?? 'UNKNOWN').toString().toUpperCase();
 

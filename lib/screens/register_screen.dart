@@ -89,7 +89,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
         return;
       }
 
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop({
+        'email': _emailController.text.trim(),
+        'phone': _phoneController.text.trim(),
+      });
     } catch (error) {
       if (!mounted) {
         return;

@@ -5,10 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../services/api_service.dart';
+import '../services/notification_store.dart';
 import 'chat_screen.dart';
-import 'create_incident_screen.dart';
+import 'guard_help_screen.dart';
+import 'guard_supervisor_chat_screen.dart';
 import 'my_profile_screen.dart';
-import 'create_incident_screen.dart';
+import 'notification_controls_screen.dart';
+import 'guard_incident_screen.dart';
 
 class GuardDashboardScreen extends StatefulWidget {
   const GuardDashboardScreen({
@@ -23,6 +26,8 @@ class GuardDashboardScreen extends StatefulWidget {
 }
 
 class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
   int _selectedIndex = 0;
 
   final TextEditingController _searchController = TextEditingController();
@@ -37,9 +42,13 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
 
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
+  Timer? _inboxTimer;
 
   bool _isLoading = true;
+  bool _isRefreshing = false;
   String? _errorMessage;
+
+  int _notificationCount = 0;
 
   String get guardId => _currentUser['id'].toString();
 
@@ -58,7 +67,6 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
 
   String get _initial {
     final name = fullName.trim();
-
     return name.isEmpty ? 'G' : name[0].toUpperCase();
   }
 
@@ -70,10 +78,18 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
 
     _loadDashboard();
     _connectForUnreadUpdates();
+    _loadNotificationCount();
+    _syncSupervisorMessages();
+
+    _inboxTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _syncSupervisorMessages(),
+    );
   }
 
   @override
   void dispose() {
+    _inboxTimer?.cancel();
     _subscription?.cancel();
     _channel?.sink.close();
     _searchController.dispose();
@@ -82,10 +98,20 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
   }
 
   Future<void> _loadDashboard() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    if (_isRefreshing) {
+      return;
+    }
+
+    final isFirstLoad = _guards.isEmpty;
+
+    if (isFirstLoad) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+
+    _isRefreshing = true;
 
     try {
       final guards = await ApiService.instance.getGuards();
@@ -116,6 +142,9 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
         }
       }
 
+      await _loadNotificationCount();
+      await _syncSupervisorMessages();
+
       if (!mounted) {
         return;
       }
@@ -126,17 +155,104 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
         _conversationByGuardId = conversationByGuardId;
         _unreadByGuardId = unreadByGuardId;
         _isLoading = false;
+        _isRefreshing = false;
       });
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
 
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Could not load Guards. Please try again.';
+        _isRefreshing = false;
+
+        if (isFirstLoad) {
+          _errorMessage = 'Could not load Guards. Please try again.';
+        }
       });
     }
+  }
+
+  Future<void> _syncSupervisorMessages() async {
+    try {
+      final inbox = await ApiService.instance.getDirectInbox();
+
+      var changed = false;
+
+      for (final item in inbox) {
+        final senderRole = item['sender_role']?.toString().toUpperCase();
+
+        if (senderRole != 'SUPERVISOR' || item['read_at'] != null) {
+          continue;
+        }
+
+        final messageId = item['id']?.toString() ?? '';
+
+        if (messageId.isEmpty) {
+          continue;
+        }
+
+        final senderName = (item['sender_name'] ?? 'Supervisor').toString();
+        final text = (item['message'] ?? '').toString();
+
+        await NotificationStore.addMessageNotification(
+          messageId: 'direct_$messageId',
+          title: 'Message from $senderName',
+          message: text.isEmpty ? 'You have a new message.' : text,
+          senderId: item['sender_id']?.toString(),
+        );
+
+        changed = true;
+      }
+
+      if (changed) {
+        await _loadNotificationCount();
+      }
+    } catch (_) {
+      // Notifications will retry on the next interval.
+    }
+  }
+
+  Future<void> _refreshUnreadBadges() async {
+    if (_guards.isEmpty) {
+      return;
+    }
+
+    try {
+      final unreadCounts = await ApiService.instance.getUnreadCounts();
+
+      if (!mounted) {
+        return;
+      }
+
+      final updated = <String, int>{};
+
+      for (final entry in _conversationByGuardId.entries) {
+        final unreadCount = unreadCounts[entry.value] ?? 0;
+
+        if (unreadCount > 0) {
+          updated[entry.key] = unreadCount;
+        }
+      }
+
+      setState(() {
+        _unreadByGuardId = updated;
+      });
+    } catch (_) {
+      // Keep the existing badges if the refresh fails.
+    }
+  }
+
+  Future<void> _loadNotificationCount() async {
+    final count = await NotificationStore.unreadCount();
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _notificationCount = count;
+    });
   }
 
   Future<void> _refreshCurrentUser() async {
@@ -165,9 +281,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
 
       _channel = channel;
 
-      await channel.ready.timeout(
-        const Duration(seconds: 30),
-      );
+      await channel.ready.timeout(const Duration(seconds: 30));
 
       if (!mounted) {
         await channel.sink.close();
@@ -196,7 +310,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
     }
   }
 
-  void _handleSocketEvent(dynamic raw) {
+  Future<void> _handleSocketEvent(dynamic raw) async {
     if (!mounted || raw is! String) {
       return;
     }
@@ -228,10 +342,36 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
           return;
         }
 
-        final senderId = message['sender_id']?.toString() ?? '';
-        final conversationId = message['conversation_id']?.toString() ?? '';
+        final payload = Map<String, dynamic>.from(message);
+
+        final senderId = payload['sender_id']?.toString() ?? '';
+        final conversationId = payload['conversation_id']?.toString() ?? '';
+        final messageText = payload['message']?.toString() ?? '';
+        final messageId = payload['id']?.toString() ?? '';
+        final senderName = payload['sender_name']?.toString() ?? 'Supervisor';
+        final senderRole = payload['sender_role']?.toString().toUpperCase();
+
+        final senderIsSupervisor = senderRole == 'SUPERVISOR';
 
         if (senderId.isEmpty || senderId == guardId || conversationId.isEmpty) {
+          return;
+        }
+
+        if (senderIsSupervisor && messageId.isNotEmpty) {
+          await NotificationStore.addMessageNotification(
+            messageId: messageId,
+            title: 'New message from $senderName',
+            message: messageText.isEmpty
+                ? 'You received a new message.'
+                : messageText,
+            conversationId: conversationId,
+            senderId: senderId,
+          );
+
+          await _loadNotificationCount();
+        }
+
+        if (!mounted) {
           return;
         }
 
@@ -310,9 +450,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
 
       final conversationId = conversation['id'].toString();
 
-      await ApiService.instance.markConversationRead(
-        conversationId,
-      );
+      await ApiService.instance.markConversationRead(conversationId);
 
       if (!mounted) {
         return;
@@ -334,7 +472,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
       );
 
       await _refreshCurrentUser();
-      await _loadDashboard();
+      await _refreshUnreadBadges();
     } catch (error) {
       if (!mounted) {
         return;
@@ -345,11 +483,22 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
           : 'Could not open the conversation. Please try again.';
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message),
-        ),
+        SnackBar(content: Text(message)),
       );
     }
+  }
+
+  Future<void> _openSupervisorChat() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GuardSupervisorChatScreen(
+          user: _currentUser,
+        ),
+      ),
+    );
+
+    await _syncSupervisorMessages();
+    await _loadNotificationCount();
   }
 
   Future<void> _openMyProfile() async {
@@ -374,10 +523,30 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
     setState(() {});
   }
 
-  void _openCreateIncident() {
+  Future<void> _openReportIncidentSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const ReportIncidentSheet(),
+    );
+  }
+
+  Future<void> _openNotifications() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const NotificationControlsScreen(),
+      ),
+    );
+
+    await _loadNotificationCount();
+  }
+
+  void _openHelp() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => const CreateIncidentScreen(),
+        builder: (_) => const GuardHelpScreen(),
       ),
     );
   }
@@ -406,9 +575,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
       radius: 24,
       backgroundColor: const Color(0xFF3C759D),
       backgroundImage: NetworkImage(fullUrl),
-      onBackgroundImageError: (error, stackTrace) {
-        // Fall back to the initials avatar if the image cannot load.
-      },
+      onBackgroundImageError: (error, stackTrace) {},
     );
   }
 
@@ -442,9 +609,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
       radius: 26,
       backgroundColor: const Color(0xFF315D7B),
       backgroundImage: NetworkImage(fullUrl),
-      onBackgroundImageError: (error, stackTrace) {
-        // The initials fallback remains visible if the image cannot load.
-      },
+      onBackgroundImageError: (error, stackTrace) {},
     );
   }
 
@@ -456,10 +621,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 5,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: const BoxDecoration(
         color: Color(0xFF3390EC),
         borderRadius: BorderRadius.all(Radius.circular(20)),
@@ -478,134 +640,268 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: const Color(0xFF17212B),
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        toolbarHeight: 96,
-        title: GestureDetector(
-          onTap: _openMyProfile,
-          child: Row(
-            children: [
-              _buildProfileAvatar(),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Welcome back',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFFB4CADD),
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      fullName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      zone,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFFB4CADD),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        flexibleSpace: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Color(0xFF24384B),
-                Color(0xFF203247),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh messages',
-            icon: const Icon(
-              Icons.refresh_rounded,
-              color: Color(0xFF80C7FF),
-            ),
-            onPressed: _isLoading ? null : _loadDashboard,
-          ),
-          IconButton(
-            tooltip: 'My Profile',
-            icon: const Icon(
-              Icons.person_outline,
-              color: Colors.white,
-            ),
-            onPressed: _openMyProfile,
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
+      drawer: _buildDrawer(),
+      appBar: _buildAppBar(),
       body: IndexedStack(
         index: _selectedIndex,
         children: [
           _buildMessagesTab(),
-          _buildCreateIncidentTab(),
+          _buildReportIncidentTab(),
         ],
       ),
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: Color(0xFF22303F),
-          border: Border(
-            top: BorderSide(
-              color: Color(0xFF324658),
+      bottomNavigationBar: _buildBottomNavigation(),
+    );
+  }
+
+  Widget _buildDrawer() {
+    return Drawer(
+      backgroundColor: const Color(0xFF17212B),
+      child: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: const BoxDecoration(
+                color: Color(0xFF22303F),
+              ),
+              child: Row(
+                children: [
+                  _buildProfileAvatar(),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fullName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          zone,
+                          style: const TextStyle(
+                            color: Color(0xFFAFC2D3),
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
-        child: BottomNavigationBar(
-          currentIndex: _selectedIndex,
-          onTap: (index) {
-            setState(() {
-              _selectedIndex = index;
-            });
-          },
-          type: BottomNavigationBarType.fixed,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          selectedItemColor: const Color(0xFF64B5F6),
-          unselectedItemColor: const Color(0xFF9FB2C4),
-          selectedFontSize: 12,
-          unselectedFontSize: 12,
-          selectedLabelStyle: const TextStyle(
-            fontWeight: FontWeight.w700,
-          ),
-          items: const [
-            BottomNavigationBarItem(
-              icon: Icon(Icons.chat_bubble_outline_rounded),
-              activeIcon: Icon(Icons.chat_bubble_rounded),
-              label: 'Messages',
+            const SizedBox(height: 10),
+            _DrawerItem(
+              icon: Icons.chat_bubble_outline_rounded,
+              title: 'Messages',
+              onTap: () {
+                Navigator.of(context).pop();
+                setState(() {
+                  _selectedIndex = 0;
+                });
+              },
             ),
-            BottomNavigationBarItem(
-              icon: Icon(Icons.report_problem_outlined),
-              activeIcon: Icon(Icons.report_problem_rounded),
-              label: 'Create Incident',
+            _DrawerItem(
+              icon: Icons.support_agent_rounded,
+              title: 'Message Supervisor',
+              subtitle: 'Ask for direction privately',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openSupervisorChat();
+              },
+            ),
+            _DrawerItem(
+              icon: Icons.directions_rounded,
+              title: 'Report Incident',
+              subtitle: 'Request direction from Supervisor',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openReportIncidentSheet();
+              },
+            ),
+            _DrawerItem(
+              icon: Icons.notifications_none_rounded,
+              title: 'Notifications',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openNotifications();
+              },
+            ),
+            _DrawerItem(
+              icon: Icons.help_outline_rounded,
+              title: 'Help & Support',
+              subtitle: 'Learn how to use SecureChat',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openHelp();
+              },
+            ),
+            _DrawerItem(
+              icon: Icons.person_outline,
+              title: 'My Profile',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openMyProfile();
+              },
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      automaticallyImplyLeading: false,
+      leading: IconButton(
+        tooltip: 'Open menu',
+        icon: const Icon(
+          Icons.menu_rounded,
+          color: Colors.white,
+        ),
+        onPressed: () {
+          _scaffoldKey.currentState?.openDrawer();
+        },
+      ),
+      backgroundColor: Colors.transparent,
+      foregroundColor: Colors.white,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      toolbarHeight: 96,
+      title: GestureDetector(
+        onTap: _openMyProfile,
+        child: Row(
+          children: [
+            _buildProfileAvatar(),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Welcome back',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFFB4CADD),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    fullName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    zone,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFFB4CADD),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      flexibleSpace: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF24384B),
+              Color(0xFF203247),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        IconButton(
+          tooltip: 'Notifications',
+          onPressed: _openNotifications,
+          icon: Badge(
+            isLabelVisible: _notificationCount > 0,
+            label: Text(
+              _notificationCount > 99 ? '99+' : _notificationCount.toString(),
+            ),
+            child: const Icon(
+              Icons.notifications_none_rounded,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Refresh messages',
+          icon: const Icon(
+            Icons.refresh_rounded,
+            color: Color(0xFF80C7FF),
+          ),
+          onPressed: _isRefreshing ? null : _loadDashboard,
+        ),
+        IconButton(
+          tooltip: 'My Profile',
+          icon: const Icon(
+            Icons.person_outline,
+            color: Colors.white,
+          ),
+          onPressed: _openMyProfile,
+        ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  Widget _buildBottomNavigation() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFF22303F),
+        border: Border(
+          top: BorderSide(color: Color(0xFF324658)),
+        ),
+      ),
+      child: BottomNavigationBar(
+        currentIndex: _selectedIndex,
+        onTap: (index) {
+          setState(() {
+            _selectedIndex = index;
+          });
+        },
+        type: BottomNavigationBarType.fixed,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        selectedItemColor: const Color(0xFF64B5F6),
+        unselectedItemColor: const Color(0xFF9FB2C4),
+        selectedFontSize: 12,
+        unselectedFontSize: 12,
+        selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
+        items: const [
+          BottomNavigationBarItem(
+            icon: Icon(Icons.chat_bubble_outline_rounded),
+            activeIcon: Icon(Icons.chat_bubble_rounded),
+            label: 'Messages',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.report_problem_outlined),
+            activeIcon: Icon(Icons.report_problem_rounded),
+            label: 'Report Incident',
+          ),
+        ],
       ),
     );
   }
@@ -696,7 +992,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
                   size: 20,
                   color: Color(0xFF80C7FF),
                 ),
-                onPressed: _isLoading ? null : _loadDashboard,
+                onPressed: _isRefreshing ? null : _loadDashboard,
               ),
             ],
           ),
@@ -709,7 +1005,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
   }
 
   Widget _buildGuardList() {
-    if (_isLoading) {
+    if (_isLoading && _guards.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(
           color: Color(0xFF64B5F6),
@@ -717,7 +1013,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
       );
     }
 
-    if (_errorMessage != null) {
+    if (_errorMessage != null && _guards.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -832,7 +1128,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
             margin: const EdgeInsets.only(bottom: 14),
             decoration: BoxDecoration(
               color: const Color(0xFF243447),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(22),
               border: Border.all(
                 color: const Color(0xFF334B61),
               ),
@@ -847,17 +1143,13 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(22),
                 onTap: () => _openChat(guard),
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
-                      _buildGuardAvatar(
-                        guard,
-                        name,
-                        initial,
-                      ),
+                      _buildGuardAvatar(guard, name, initial),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
@@ -876,48 +1168,14 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
                               ),
                             ),
                             const SizedBox(height: 7),
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.location_on_outlined,
-                                  size: 14,
-                                  color: Color(0xFFAFC2D3),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    guardZone,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFFAFC2D3),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                            _GuardMetaRow(
+                              icon: Icons.location_on_outlined,
+                              text: guardZone,
                             ),
                             const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.phone_outlined,
-                                  size: 14,
-                                  color: Color(0xFFAFC2D3),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    guardPhone,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFFAFC2D3),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                            _GuardMetaRow(
+                              icon: Icons.phone_outlined,
+                              text: guardPhone,
                             ),
                           ],
                         ),
@@ -950,7 +1208,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
     );
   }
 
-  Widget _buildCreateIncidentTab() {
+  Widget _buildReportIncidentTab() {
     return SingleChildScrollView(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -982,7 +1240,7 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
             ),
             const SizedBox(height: 26),
             const Text(
-              'Create Incident',
+              'Report Incident',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 27,
@@ -992,7 +1250,8 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
             ),
             const SizedBox(height: 10),
             const Text(
-              'Report a conversation or another Guard for Admin review.',
+              'Report an incident and request direction from your '
+              'Supervisor.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 15,
@@ -1002,20 +1261,90 @@ class _GuardDashboardScreenState extends State<GuardDashboardScreen> {
             ),
             const SizedBox(height: 30),
             _IncidentOption(
-              icon: Icons.forum_outlined,
-              title: 'Report Conversation',
-              subtitle: 'Report an issue in a conversation',
-              onTap: _openCreateIncident,
-            ),
-            _IncidentOption(
-              icon: Icons.person_outline,
-              title: 'Report Guard',
-              subtitle: 'Report another Guard',
-              onTap: _openCreateIncident,
+              icon: Icons.directions_rounded,
+              title: 'Report Incident',
+              subtitle:
+                  'Report an incident and request direction from Supervisor',
+              onTap: _openReportIncidentSheet,
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DrawerItem extends StatelessWidget {
+  const _DrawerItem({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: Icon(
+        icon,
+        color: const Color(0xFF80C7FF),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(
+          color: Colors.white,
+        ),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle!,
+              style: const TextStyle(
+                color: Color(0xFFAFC2D3),
+                fontSize: 12,
+              ),
+            ),
+      onTap: onTap,
+    );
+  }
+}
+
+class _GuardMetaRow extends StatelessWidget {
+  const _GuardMetaRow({
+    required this.icon,
+    required this.text,
+  });
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(
+          icon,
+          size: 14,
+          color: const Color(0xFFAFC2D3),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              color: Color(0xFFAFC2D3),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1039,7 +1368,7 @@ class _IncidentOption extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
         color: const Color(0xFF243447),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
           color: const Color(0xFF334B61),
         ),
@@ -1054,7 +1383,7 @@ class _IncidentOption extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(22),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(18),

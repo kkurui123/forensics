@@ -73,6 +73,38 @@ class _GuardsScreenState extends State<GuardsScreen> {
     return name.isEmpty ? 'Guard' : name;
   }
 
+  Widget _guardAvatar(Map<String, dynamic> guard, String name) {
+    final photoUrl = guard['profile_photo_url']?.toString().trim() ?? '';
+
+    final fallback = Text(
+      name.substring(0, 1).toUpperCase(),
+      style: const TextStyle(
+        color: Color(0xFF218FD0),
+        fontWeight: FontWeight.w700,
+      ),
+    );
+
+    if (photoUrl.isEmpty) {
+      return CircleAvatar(
+        backgroundColor: const Color(0xFFDDF2FF),
+        child: fallback,
+      );
+    }
+
+    final fullUrl = photoUrl.startsWith('http')
+        ? photoUrl
+        : '${ApiService.baseUrl}$photoUrl';
+
+    return CircleAvatar(
+      backgroundColor: const Color(0xFFDDF2FF),
+      backgroundImage: NetworkImage(fullUrl),
+      onBackgroundImageError: (error, stackTrace) {
+        debugPrint('GUARD PHOTO LOAD ERROR: $error');
+      },
+      child: fallback,
+    );
+  }
+
   Future<void> _openChat(Map<String, dynamic> guard) async {
     if (_openingGuardId != null) {
       return;
@@ -212,16 +244,7 @@ class _GuardsScreenState extends State<GuardsScreen> {
                         color: Colors.white,
                         child: ListTile(
                           contentPadding: const EdgeInsets.all(16),
-                          leading: CircleAvatar(
-                            backgroundColor: const Color(0xFFDDF2FF),
-                            child: Text(
-                              name.substring(0, 1).toUpperCase(),
-                              style: const TextStyle(
-                                color: Color(0xFF218FD0),
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
+                          leading: _guardAvatar(guard, name),
                           title: Text(
                             name,
                             style: const TextStyle(

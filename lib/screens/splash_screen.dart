@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
 import 'admin_dashboard_screen.dart';
+import 'forensic_dashboard_screen.dart';
 import 'guard_dashboard_screen.dart';
 import 'role_screen.dart';
+import 'supervisor_dashboard_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -53,6 +55,14 @@ class _SplashScreenState extends State<SplashScreen> {
       } else if (role == 'GUARD') {
         _openDashboard(
           GuardDashboardScreen(user: user),
+        );
+      } else if (role == 'SUPERVISOR') {
+        _openDashboard(
+          SupervisorDashboardScreen(user: user),
+        );
+      } else if (role == 'FORENSIC_OFFICER') {
+        _openDashboard(
+          ForensicDashboardScreen(user: user),
         );
       } else {
         await ApiService.instance.logout();

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -35,7 +36,10 @@ class ApiService {
   // ---------------------------------------------------------
 
   Uri _rootUri() {
-    final root = baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    final root = baseUrl.trim().replaceFirst(
+          RegExp(r'/+$'),
+          '',
+        );
 
     final parsed = Uri.tryParse(root);
 
@@ -58,11 +62,16 @@ class ApiService {
     final root = _rootUri();
     final endpoint = path.startsWith('/') ? path : '/$path';
 
-    return root.resolve('/api/v1$endpoint');
+    return root.resolve(
+      '/api/v1$endpoint',
+    );
   }
 
   Uri get socketUri {
-    return _rootUri().replace(scheme: 'wss', path: '/api/v1/ws');
+    return _rootUri().replace(
+      scheme: 'wss',
+      path: '/api/v1/ws',
+    );
   }
 
   // ---------------------------------------------------------
@@ -70,11 +79,15 @@ class ApiService {
   // ---------------------------------------------------------
 
   Future<String?> getAccessToken() {
-    return _storage.read(key: _tokenKey);
+    return _storage.read(
+      key: _tokenKey,
+    );
   }
 
   Future<void> logout() {
-    return _storage.delete(key: _tokenKey);
+    return _storage.delete(
+      key: _tokenKey,
+    );
   }
 
   // ---------------------------------------------------------
@@ -105,7 +118,10 @@ class ApiService {
       headers['Authorization'] = 'Bearer $token';
     }
 
-    final request = http.Request(method, _uri(path));
+    final request = http.Request(
+      method,
+      _uri(path),
+    );
 
     request.headers.addAll(headers);
 
@@ -119,9 +135,13 @@ class ApiService {
       response = await (() async {
         final streamedResponse = await _client.send(request);
 
-        return http.Response.fromStream(streamedResponse);
+        return http.Response.fromStream(
+          streamedResponse,
+        );
       })()
-          .timeout(_requestTimeout);
+          .timeout(
+        _requestTimeout,
+      );
     } on TimeoutException {
       throw const ApiException(
         'The server took too long to respond. Please try again.',
@@ -141,11 +161,16 @@ class ApiService {
 
     if (response.body.trim().isNotEmpty) {
       try {
-        data = jsonDecode(response.body);
+        data = jsonDecode(
+          response.body,
+        );
       } on FormatException {
         if (response.statusCode >= 400) {
           throw ApiException(
-            _errorMessage(null, response.statusCode),
+            _errorMessage(
+              null,
+              response.statusCode,
+            ),
             statusCode: response.statusCode,
           );
         }
@@ -163,12 +188,18 @@ class ApiService {
     }
 
     throw ApiException(
-      _errorMessage(data, response.statusCode),
+      _errorMessage(
+        data,
+        response.statusCode,
+      ),
       statusCode: response.statusCode,
     );
   }
 
-  String _errorMessage(dynamic data, int statusCode) {
+  String _errorMessage(
+    dynamic data,
+    int statusCode,
+  ) {
     final dynamic detail = data is Map ? data['detail'] : null;
 
     if (detail is String && detail.isNotEmpty) {
@@ -233,19 +264,27 @@ class ApiService {
       );
     }
 
-    return Map<String, dynamic>.from(data);
+    return Map<String, dynamic>.from(
+      data,
+    );
   }
 
-  List<Map<String, dynamic>> _asObjectList(dynamic data) {
+  List<Map<String, dynamic>> _asObjectList(
+    dynamic data,
+  ) {
     if (data is! List) {
       throw const ApiException(
         'The server returned an unexpected list format.',
       );
     }
 
-    return data.map<Map<String, dynamic>>((item) {
-      return _asObject(item);
-    }).toList();
+    return data.map<Map<String, dynamic>>(
+      (item) {
+        return _asObject(
+          item,
+        );
+      },
+    ).toList();
   }
 
   // ---------------------------------------------------------
@@ -275,7 +314,7 @@ class ApiService {
   }
 
   // ---------------------------------------------------------
-  // ADMIN / GUARD LOGIN
+  // LOGIN
   // ---------------------------------------------------------
 
   Future<Map<String, dynamic>> login({
@@ -305,10 +344,21 @@ class ApiService {
       );
     }
 
-    final user = Map<String, dynamic>.from(rawUser);
+    final user = Map<String, dynamic>.from(
+      rawUser,
+    );
     final actualRole = user['role'];
 
-    if (actualRole != 'GUARD' && actualRole != 'ADMIN') {
+    const supportedRoles = {
+      'GUARD',
+      'SUPERVISOR',
+      'FORENSIC_OFFICER',
+      'ADMIN',
+    };
+
+    if (!supportedRoles.contains(
+      actualRole,
+    )) {
       throw const ApiException(
         'This account has an unsupported role.',
       );
@@ -346,7 +396,9 @@ class ApiService {
   Future<List<Map<String, dynamic>>> getGuards({
     String search = '',
   }) async {
-    final query = Uri.encodeQueryComponent(search.trim());
+    final query = Uri.encodeQueryComponent(
+      search.trim(),
+    );
 
     return _asObjectList(
       await _request(
@@ -361,7 +413,9 @@ class ApiService {
   // CONVERSATIONS
   // ---------------------------------------------------------
 
-  Future<Map<String, dynamic>> openConversation(String guardId) async {
+  Future<Map<String, dynamic>> openConversation(
+    String guardId,
+  ) async {
     return _asObject(
       await _request(
         'POST',
@@ -390,7 +444,9 @@ class ApiService {
   Future<String?> getGuardEncryptionPublicKey(
     String guardId,
   ) async {
-    final id = Uri.encodeComponent(guardId);
+    final id = Uri.encodeComponent(
+      guardId,
+    );
 
     final data = _asObject(
       await _request(
@@ -457,7 +513,9 @@ class ApiService {
   Future<Map<String, dynamic>> markConversationRead(
     String conversationId,
   ) async {
-    final id = Uri.encodeComponent(conversationId);
+    final id = Uri.encodeComponent(
+      conversationId,
+    );
 
     return _asObject(
       await _request(
@@ -474,23 +532,99 @@ class ApiService {
 
   Future<List<Map<String, dynamic>>> getMessages(
     String conversationId, {
-    int limit = 100,
-    int offset = 0,
+    String? beforeId,
+    int limit = 30,
   }) async {
-    if (limit < 1 || limit > 100 || offset < 0) {
+    if (limit < 1 || limit > 100) {
       throw const ApiException(
-        'Message limit must be 1–100 and offset cannot be negative.',
+        'Message limit must be between 1 and 100.',
       );
     }
 
-    final id = Uri.encodeComponent(conversationId);
+    final id = Uri.encodeComponent(
+      conversationId,
+    );
 
-    return _asObjectList(
-      await _request(
-        'GET',
-        '/conversations/$id/messages?limit=$limit&offset=$offset',
-        authenticated: true,
+    final queryParameters = <String, String>{
+      'limit': limit.toString(),
+    };
+
+    if (beforeId != null && beforeId.isNotEmpty) {
+      queryParameters['before_id'] = beforeId;
+    }
+
+    final uri = _uri(
+      '/conversations/$id/messages',
+    ).replace(
+      queryParameters: queryParameters,
+    );
+
+    final token = await getAccessToken();
+
+    if (token == null || token.isEmpty) {
+      throw const ApiException(
+        'Please log in to continue.',
+        statusCode: 401,
+      );
+    }
+
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+
+    late final http.Response response;
+
+    try {
+      response = await http
+          .get(
+            uri,
+            headers: headers,
+          )
+          .timeout(
+            _requestTimeout,
+          );
+    } on TimeoutException {
+      throw const ApiException(
+        'The server took too long to respond. Please try again.',
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        'Unable to connect to the server. Check your internet '
+        'connection and try again.',
+      );
+    }
+
+    dynamic data;
+
+    if (response.body.trim().isNotEmpty) {
+      try {
+        data = jsonDecode(
+          response.body,
+        );
+      } on FormatException {
+        throw ApiException(
+          _errorMessage(
+            null,
+            response.statusCode,
+          ),
+          statusCode: response.statusCode,
+        );
+      }
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return _asObjectList(
+        data,
+      );
+    }
+
+    throw ApiException(
+      _errorMessage(
+        data,
+        response.statusCode,
       ),
+      statusCode: response.statusCode,
     );
   }
 
@@ -509,7 +643,9 @@ class ApiService {
       );
     }
 
-    final id = Uri.encodeComponent(conversationId);
+    final id = Uri.encodeComponent(
+      conversationId,
+    );
 
     return _asObject(
       await _request(
@@ -562,7 +698,9 @@ class ApiService {
     );
   }
 
-  Future<String> uploadProfilePhoto(String filePath) async {
+  Future<String> uploadProfilePhoto(
+    String filePath,
+  ) async {
     final token = await getAccessToken();
 
     if (token == null || token.isEmpty) {
@@ -574,7 +712,9 @@ class ApiService {
 
     final request = http.MultipartRequest(
       'POST',
-      _uri('/me/profile-photo'),
+      _uri(
+        '/me/profile-photo',
+      ),
     );
 
     request.headers['Authorization'] = 'Bearer $token';
@@ -584,7 +724,10 @@ class ApiService {
       'photo',
       filePath,
       filename: 'profile_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      contentType: MediaType('image', 'jpeg'),
+      contentType: MediaType(
+        'image',
+        'jpeg',
+      ),
     );
 
     request.files.add(photoFile);
@@ -613,7 +756,9 @@ class ApiService {
 
       if (body.trim().isNotEmpty) {
         try {
-          data = jsonDecode(body);
+          data = jsonDecode(
+            body,
+          );
         } on FormatException {
           data = null;
         }
@@ -631,7 +776,9 @@ class ApiService {
     dynamic data;
 
     try {
-      data = jsonDecode(body);
+      data = jsonDecode(
+        body,
+      );
     } on FormatException {
       throw const ApiException(
         'The server returned an unexpected response format.',
@@ -661,9 +808,17 @@ class ApiService {
     String? reportedGuardId,
     required String reason,
   }) async {
+    final trimmedReason = reason.trim();
+
+    final title = trimmedReason.length > 160
+        ? trimmedReason.substring(0, 160)
+        : trimmedReason;
+
     final body = <String, dynamic>{
       'report_type': reportType,
-      'reason': reason.trim(),
+      'title': title,
+      'description': trimmedReason,
+      'priority': 'MEDIUM',
     };
 
     if (conversationId != null && conversationId.isNotEmpty) {
@@ -684,6 +839,998 @@ class ApiService {
     );
   }
 
+  Future<Map<String, dynamic>> createSecurityIncident({
+    required String reportType,
+    required String title,
+    required String description,
+    String? location,
+    String priority = 'MEDIUM',
+  }) async {
+    final body = <String, dynamic>{
+      'report_type': reportType,
+      'title': title.trim(),
+      'description': description.trim(),
+      'priority': priority,
+    };
+
+    if (location != null && location.trim().isNotEmpty) {
+      body['location'] = location.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/incidents',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getMyIncidents() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/incidents/mine',
+        authenticated: true,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------
+  // GUARD EVIDENCE
+  // ---------------------------------------------------------
+
+  Future<List<Map<String, dynamic>>> getMyEvidenceRequests() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/evidence-requests/mine',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getIncidentEvidence(
+    String incidentId,
+  ) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/incidents/$id/evidence',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> submitIncidentEvidence({
+    required String incidentId,
+    required String evidenceType,
+    required String fileName,
+    required String fileUrl,
+    String? requestId,
+    String? description,
+    String? fileHash,
+    DateTime? collectedAt,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'evidence_type': evidenceType,
+      'file_name': fileName.trim(),
+      'file_url': fileUrl.trim(),
+    };
+
+    if (requestId != null && requestId.isNotEmpty) {
+      body['request_id'] = requestId;
+    }
+
+    if (description != null && description.trim().isNotEmpty) {
+      body['description'] = description.trim();
+    }
+
+    if (fileHash != null && fileHash.trim().isNotEmpty) {
+      body['file_hash'] = fileHash.trim();
+    }
+
+    if (collectedAt != null) {
+      body['collected_at'] = collectedAt.toUtc().toIso8601String();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/incidents/$id/evidence',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------
+  // SUPERVISOR REGISTRATIONS
+  // ---------------------------------------------------------
+
+  Future<List<Map<String, dynamic>>> getPendingRegistrations() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/auth/supervisor/pending-registrations',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> approveRegistration(
+    String userId,
+  ) async {
+    final id = Uri.encodeComponent(
+      userId,
+    );
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/auth/supervisor/registrations/$id/approve',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> rejectRegistration(
+    String userId, {
+    required String rejectionReason,
+  }) async {
+    final id = Uri.encodeComponent(userId);
+    final reason = rejectionReason.trim();
+
+    if (reason.length < 3) {
+      throw const ApiException('Enter a detailed rejection reason.');
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/auth/supervisor/registrations/$id/reject',
+        authenticated: true,
+        body: {
+          'rejection_reason': reason,
+        },
+      ),
+    );
+  }
+  // ---------------------------------------------------------
+  // SUPERVISOR INCIDENTS
+  // ---------------------------------------------------------
+
+  Future<List<Map<String, dynamic>>> getSupervisorIncidents() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/supervisor/incidents',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> getSupervisorIncidentDetail(
+    String incidentId,
+  ) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    return _asObject(
+      await _request(
+        'GET',
+        '/supervisor/incidents/$id',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getSupervisorIncidentEvidence(
+    String incidentId,
+  ) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/supervisor/incidents/$id/evidence',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> uploadSupervisorIncidentEvidence({
+    required String incidentId,
+    required String fileName,
+    required Uint8List bytes,
+    required String evidenceType,
+    String? description,
+  }) async {
+    if (bytes.isEmpty) {
+      throw const ApiException(
+        'The selected evidence file is empty.',
+      );
+    }
+
+    final token = await getAccessToken();
+
+    if (token == null || token.isEmpty) {
+      throw const ApiException(
+        'Please log in to continue.',
+        statusCode: 401,
+      );
+    }
+
+    final uploadRequest = http.MultipartRequest(
+      'POST',
+      _uri('/messages/upload'),
+    );
+
+    uploadRequest.headers['Authorization'] = 'Bearer $token';
+    uploadRequest.headers['Accept'] = 'application/json';
+
+    uploadRequest.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: fileName,
+        contentType: MediaType.parse(
+          _guessMimeType(fileName),
+        ),
+      ),
+    );
+
+    late final http.StreamedResponse uploadResponse;
+
+    try {
+      uploadResponse = await uploadRequest.send().timeout(
+            const Duration(seconds: 90),
+          );
+    } on TimeoutException {
+      throw const ApiException(
+        'The evidence upload took too long. Please try again.',
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        'Unable to upload the evidence. Check your internet connection.',
+      );
+    }
+
+    final uploadBody = await uploadResponse.stream.bytesToString();
+
+    dynamic uploadData;
+
+    if (uploadBody.trim().isNotEmpty) {
+      try {
+        uploadData = jsonDecode(uploadBody);
+      } on FormatException {
+        uploadData = null;
+      }
+    }
+
+    if (uploadResponse.statusCode < 200 || uploadResponse.statusCode >= 300) {
+      throw ApiException(
+        _errorMessage(
+          uploadData,
+          uploadResponse.statusCode,
+        ),
+        statusCode: uploadResponse.statusCode,
+      );
+    }
+
+    final uploaded = _asObject(uploadData);
+
+    final dynamic rawUrl =
+        uploaded['file_url'] ?? uploaded['url'] ?? uploaded['attachment_url'];
+
+    if (rawUrl is! String || rawUrl.trim().isEmpty) {
+      throw const ApiException(
+        'The server did not return the uploaded evidence URL.',
+      );
+    }
+
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'evidence_type': evidenceType,
+      'file_name': fileName.trim(),
+      'file_url': rawUrl.trim(),
+    };
+
+    if (description != null && description.trim().isNotEmpty) {
+      body['description'] = description.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/supervisor/incidents/$id/evidence',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> requestIncidentEvidence(
+    String incidentId, {
+    required String requestMessage,
+    String? requestedFrom,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'request_message': requestMessage.trim(),
+    };
+
+    if (requestedFrom != null && requestedFrom.isNotEmpty) {
+      body['requested_from'] = requestedFrom;
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/supervisor/incidents/$id/evidence-requests',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getIncidentEvidenceRequests(
+    String incidentId,
+  ) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/supervisor/incidents/$id/evidence-requests',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> reviewSupervisorIncident(
+    String incidentId, {
+    required String decision,
+    String? notes,
+    String? rejectionReason,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'decision': decision,
+    };
+
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    if (rejectionReason != null && rejectionReason.trim().isNotEmpty) {
+      body['rejection_reason'] = rejectionReason.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/supervisor/incidents/$id/review',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> forwardIncident(
+    String incidentId,
+    String forensicOfficerId, {
+    String? notes,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'forensic_officer_id': forensicOfficerId,
+    };
+
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/supervisor/incidents/$id/forward',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> submitSupervisorDecision(
+    String incidentId, {
+    required String decision,
+    String? comment,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'decision': decision,
+    };
+
+    if (comment != null && comment.trim().isNotEmpty) {
+      body['comment'] = comment.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/supervisor/incidents/$id/decision',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getForensicOfficers() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/supervisor/forensic-officers',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> updateGuardZone(
+    String guardId,
+    String zone,
+  ) async {
+    final id = Uri.encodeComponent(
+      guardId,
+    );
+
+    return _asObject(
+      await _request(
+        'PATCH',
+        '/supervisor/guards/$id/zone',
+        authenticated: true,
+        body: {
+          'zone': zone,
+        },
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> updateProfile({
+    required String fullName,
+    required String email,
+    required String phone,
+  }) async {
+    return _asObject(
+      await _request(
+        'PATCH',
+        '/me/profile',
+        authenticated: true,
+        body: {
+          'full_name': fullName.trim(),
+          'email': email.trim().toLowerCase(),
+          'phone': phone.trim(),
+        },
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------
+  // SUPERVISOR GUARDS
+  // ---------------------------------------------------------
+
+  Future<List<Map<String, dynamic>>> getSupervisorGuards() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/supervisor/guards',
+        authenticated: true,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------
+  // FORENSIC INCIDENTS
+  // ---------------------------------------------------------
+
+  Future<List<Map<String, dynamic>>> getForensicIncidents() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/forensic/incidents',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> getForensicIncidentDetail(
+    String incidentId,
+  ) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    return _asObject(
+      await _request(
+        'GET',
+        '/forensic/incidents/$id',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> addEvidenceExamination(
+    String evidenceId, {
+    required String examinationType,
+    required String findings,
+    String? toolUsed,
+    String? resultHash,
+    DateTime? startedAt,
+    DateTime? completedAt,
+  }) async {
+    final id = Uri.encodeComponent(
+      evidenceId,
+    );
+
+    final body = <String, dynamic>{
+      'examination_type': examinationType,
+      'findings': findings.trim(),
+    };
+
+    if (toolUsed != null && toolUsed.trim().isNotEmpty) {
+      body['tool_used'] = toolUsed.trim();
+    }
+
+    if (resultHash != null && resultHash.trim().isNotEmpty) {
+      body['result_hash'] = resultHash.trim();
+    }
+
+    if (startedAt != null) {
+      body['started_at'] = startedAt.toUtc().toIso8601String();
+    }
+
+    if (completedAt != null) {
+      body['completed_at'] = completedAt.toUtc().toIso8601String();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/forensic/evidence/$id/examinations',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getForensicExaminations(
+    String investigationId,
+  ) async {
+    final id = Uri.encodeComponent(
+      investigationId,
+    );
+
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/forensic/investigations/$id/examinations',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> addIncidentTimeline(
+    String incidentId, {
+    required DateTime eventTime,
+    required String title,
+    String? description,
+    String sourceType = 'OTHER',
+    String? sourceReference,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'event_time': eventTime.toUtc().toIso8601String(),
+      'title': title.trim(),
+      'source_type': sourceType,
+    };
+
+    if (description != null && description.trim().isNotEmpty) {
+      body['description'] = description.trim();
+    }
+
+    if (sourceReference != null && sourceReference.trim().isNotEmpty) {
+      body['source_reference'] = sourceReference.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/forensic/incidents/$id/timeline',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> classifyIncident(
+    String incidentId, {
+    required String classification,
+    String? notes,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'classification': classification,
+    };
+
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/forensic/incidents/$id/classification',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> saveForensicDraft(
+    String incidentId, {
+    String? classification,
+    String? summary,
+    String? notes,
+    String? conclusion,
+    String? recommendations,
+    String? reportText,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{};
+
+    if (classification != null && classification.isNotEmpty) {
+      body['classification'] = classification;
+    }
+
+    if (summary != null && summary.trim().isNotEmpty) {
+      body['summary'] = summary.trim();
+    }
+
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    if (conclusion != null && conclusion.trim().isNotEmpty) {
+      body['conclusion'] = conclusion.trim();
+    }
+
+    if (recommendations != null && recommendations.trim().isNotEmpty) {
+      body['recommendations'] = recommendations.trim();
+    }
+
+    if (reportText != null && reportText.trim().isNotEmpty) {
+      body['report_text'] = reportText.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/forensic/incidents/$id/draft',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> getForensicDraft(
+    String incidentId,
+  ) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    return _asObject(
+      await _request(
+        'GET',
+        '/forensic/incidents/$id/draft',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> submitForensicReport(
+    String incidentId, {
+    required String classification,
+    required String summary,
+    required String conclusion,
+    required String reportText,
+    String? notes,
+    String? recommendations,
+  }) async {
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
+
+    final body = <String, dynamic>{
+      'classification': classification,
+      'summary': summary.trim(),
+      'conclusion': conclusion.trim(),
+      'report_text': reportText.trim(),
+    };
+
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    if (recommendations != null && recommendations.trim().isNotEmpty) {
+      body['recommendations'] = recommendations.trim();
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/forensic/incidents/$id/submit',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> updateForensicInvestigation({
+    required String incidentId,
+    required String classification,
+    required String summary,
+    required String conclusion,
+    required String reportText,
+    String? notes,
+    String? recommendations,
+  }) async {
+    return submitForensicReport(
+      incidentId,
+      classification: classification,
+      summary: summary,
+      conclusion: conclusion,
+      reportText: reportText,
+      notes: notes,
+      recommendations: recommendations,
+    );
+  }
+
+  // ---------------------------------------------------------
+  // DIRECT MESSAGES
+  // ---------------------------------------------------------
+
+  Future<Map<String, dynamic>> sendDirectMessage({
+    required String recipientId,
+    required String message,
+    String? incidentId,
+    String? attachmentUrl,
+    String? attachmentName,
+    String? attachmentType,
+    int? attachmentSize,
+  }) async {
+    final body = <String, dynamic>{
+      'recipient_id': recipientId,
+      'message': message.trim(),
+    };
+
+    if (incidentId != null && incidentId.isNotEmpty) {
+      body['incident_id'] = incidentId;
+    }
+
+    if (attachmentUrl != null && attachmentUrl.isNotEmpty) {
+      body['attachment_url'] = attachmentUrl;
+      body['attachment_name'] = attachmentName ?? 'attachment';
+      body['attachment_type'] = attachmentType ?? 'application/octet-stream';
+
+      if (attachmentSize != null) {
+        body['attachment_size'] = attachmentSize;
+      }
+    }
+
+    return _asObject(
+      await _request(
+        'POST',
+        '/messages',
+        authenticated: true,
+        body: body,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> uploadMessageAttachment({
+    required String filePath,
+    String? contentType,
+  }) async {
+    final token = await getAccessToken();
+
+    if (token == null || token.isEmpty) {
+      throw const ApiException(
+        'Please log in to continue.',
+        statusCode: 401,
+      );
+    }
+
+    final request = http.MultipartRequest(
+      'POST',
+      _uri('/messages/upload'),
+    );
+
+    request.headers['Authorization'] = 'Bearer $token';
+    request.headers['Accept'] = 'application/json';
+
+    final mime = contentType ?? _guessMimeType(filePath);
+
+    request.files.add(
+      await http.MultipartFile.fromPath(
+        'file',
+        filePath,
+        contentType: MediaType.parse(mime),
+      ),
+    );
+
+    late final http.StreamedResponse response;
+
+    try {
+      response = await request.send().timeout(
+            const Duration(seconds: 90),
+          );
+    } on TimeoutException {
+      throw const ApiException(
+        'The upload took too long. Please try again.',
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        'Unable to upload the file. Check your internet connection.',
+      );
+    }
+
+    final body = await response.stream.bytesToString();
+
+    dynamic data;
+
+    if (body.trim().isNotEmpty) {
+      try {
+        data = jsonDecode(body);
+      } on FormatException {
+        data = null;
+      }
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException(
+        _errorMessage(data, response.statusCode),
+        statusCode: response.statusCode,
+      );
+    }
+
+    return _asObject(data);
+  }
+
+  String _guessMimeType(String path) {
+    final lower = path.toLowerCase();
+
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      return 'image/jpeg';
+    }
+
+    if (lower.endsWith('.png')) {
+      return 'image/png';
+    }
+
+    if (lower.endsWith('.webp')) {
+      return 'image/webp';
+    }
+
+    if (lower.endsWith('.gif')) {
+      return 'image/gif';
+    }
+
+    if (lower.endsWith('.pdf')) {
+      return 'application/pdf';
+    }
+
+    if (lower.endsWith('.doc')) {
+      return 'application/msword';
+    }
+
+    if (lower.endsWith('.docx')) {
+      return 'application/vnd.openxmlformats-officedocument.'
+          'wordprocessingml.document';
+    }
+
+    if (lower.endsWith('.zip')) {
+      return 'application/zip';
+    }
+
+    if (lower.endsWith('.txt')) {
+      return 'text/plain';
+    }
+
+    return 'application/octet-stream';
+  }
+
+  Future<List<Map<String, dynamic>>> getDirectInbox() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/messages/inbox',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getDirectSentMessages() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/messages/sent',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getDirectConversation(
+    String otherUserId,
+  ) async {
+    final id = Uri.encodeComponent(otherUserId);
+
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/messages/conversation/$id',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> markDirectInboxRead() async {
+    return _asObject(
+      await _request(
+        'POST',
+        '/messages/inbox/read',
+        authenticated: true,
+      ),
+    );
+  }
+
   // ---------------------------------------------------------
   // ADMIN USERS
   // ---------------------------------------------------------
@@ -698,8 +1845,12 @@ class ApiService {
     );
   }
 
-  Future<Map<String, dynamic>> suspendUser(String userId) async {
-    final id = Uri.encodeComponent(userId);
+  Future<Map<String, dynamic>> suspendUser(
+    String userId,
+  ) async {
+    final id = Uri.encodeComponent(
+      userId,
+    );
 
     return _asObject(
       await _request(
@@ -710,8 +1861,12 @@ class ApiService {
     );
   }
 
-  Future<Map<String, dynamic>> activateUser(String userId) async {
-    final id = Uri.encodeComponent(userId);
+  Future<Map<String, dynamic>> activateUser(
+    String userId,
+  ) async {
+    final id = Uri.encodeComponent(
+      userId,
+    );
 
     return _asObject(
       await _request(
@@ -726,7 +1881,9 @@ class ApiService {
     String userId,
     String role,
   ) async {
-    final id = Uri.encodeComponent(userId);
+    final id = Uri.encodeComponent(
+      userId,
+    );
 
     return _asObject(
       await _request(
@@ -740,8 +1897,12 @@ class ApiService {
     );
   }
 
-  Future<void> deleteUser(String userId) async {
-    final id = Uri.encodeComponent(userId);
+  Future<void> deleteUser(
+    String userId,
+  ) async {
+    final id = Uri.encodeComponent(
+      userId,
+    );
 
     await _request(
       'DELETE',
@@ -766,17 +1927,19 @@ class ApiService {
 
   Future<Map<String, dynamic>> reviewIncident(
     String incidentId,
-    String status,
+    String decision,
   ) async {
-    final id = Uri.encodeComponent(incidentId);
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
 
     return _asObject(
       await _request(
-        'PATCH',
-        '/admin/incidents/$id/review',
+        'POST',
+        '/admin/incidents/$id/decision',
         authenticated: true,
         body: {
-          'status': status,
+          'decision': decision,
         },
       ),
     );
@@ -790,7 +1953,9 @@ class ApiService {
     String incidentId,
     String reason,
   ) async {
-    final id = Uri.encodeComponent(incidentId);
+    final id = Uri.encodeComponent(
+      incidentId,
+    );
 
     return _asObject(
       await _request(
@@ -813,6 +1978,7 @@ class ApiService {
       ),
     );
   }
+
   // ---------------------------------------------------------
   // PASSWORD RESET
   // ---------------------------------------------------------
@@ -846,6 +2012,182 @@ class ApiService {
           'code': code.trim(),
           'new_password': newPassword,
           'confirm_password': confirmPassword,
+        },
+      ),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getMessageContacts() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/messages/contacts',
+        authenticated: true,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------
+  // ADMIN SUPERVISOR CREATION
+  // ---------------------------------------------------------
+
+  Future<Map<String, dynamic>> createSupervisor({
+    required String fullName,
+    required String email,
+    required String phone,
+    required String zone,
+    required String password,
+    required String confirmPassword,
+  }) async {
+    return _asObject(
+      await _request(
+        'POST',
+        '/admin/supervisors',
+        authenticated: true,
+        body: {
+          'full_name': fullName.trim(),
+          'email': email.trim().toLowerCase(),
+          'phone': phone.trim(),
+          'zone': zone,
+          'password': password,
+          'confirm_password': confirmPassword,
+        },
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------
+  // ADMIN FORENSIC OFFICER CREATION
+  // ---------------------------------------------------------
+
+  Future<Map<String, dynamic>> createForensicOfficer({
+    required String fullName,
+    required String email,
+    required String phone,
+    required String zone,
+    required String password,
+    required String confirmPassword,
+  }) async {
+    return _asObject(
+      await _request(
+        'POST',
+        '/admin/forensic-officers',
+        authenticated: true,
+        body: {
+          'full_name': fullName.trim(),
+          'email': email.trim().toLowerCase(),
+          'phone': phone.trim(),
+          'zone': zone,
+          'password': password,
+          'confirm_password': confirmPassword,
+        },
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> getAuditLogs({
+    String? action,
+    String? actorId,
+    String? entityType,
+    String? entityId,
+    DateTime? dateFrom,
+    DateTime? dateTo,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    if (page < 1) {
+      throw const ApiException('Page must be at least 1.');
+    }
+
+    if (pageSize < 1 || pageSize > 200) {
+      throw const ApiException(
+        'Page size must be between 1 and 200.',
+      );
+    }
+
+    final query = <String, String>{
+      'page': page.toString(),
+      'page_size': pageSize.toString(),
+    };
+
+    if (action != null && action.trim().isNotEmpty) {
+      query['action'] = action.trim().toUpperCase();
+    }
+
+    if (actorId != null && actorId.trim().isNotEmpty) {
+      query['actor_id'] = actorId.trim();
+    }
+
+    if (entityType != null && entityType.trim().isNotEmpty) {
+      query['entity_type'] = entityType.trim().toUpperCase();
+    }
+
+    if (entityId != null && entityId.trim().isNotEmpty) {
+      query['entity_id'] = entityId.trim();
+    }
+
+    if (dateFrom != null) {
+      query['date_from'] = dateFrom.toUtc().toIso8601String();
+    }
+
+    if (dateTo != null) {
+      query['date_to'] = dateTo.toUtc().toIso8601String();
+    }
+
+    final queryString = Uri(
+      queryParameters: query,
+    ).query;
+
+    final data = _asObject(
+      await _request(
+        'GET',
+        '/admin/audit-logs?$queryString',
+        authenticated: true,
+      ),
+    );
+
+    final rawItems = data['items'];
+
+    if (rawItems is! List) {
+      throw const ApiException(
+        'The server returned an invalid audit log response.',
+      );
+    }
+
+    return {
+      ...data,
+      'items': rawItems
+          .map<Map<String, dynamic>>(
+            (item) => _asObject(item),
+          )
+          .toList(),
+      'total': data['total'] is int ? data['total'] : 0,
+      'page': data['page'] is int ? data['page'] : page,
+      'page_size': data['page_size'] is int ? data['page_size'] : pageSize,
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> getRejectedRegistrations() async {
+    return _asObjectList(
+      await _request(
+        'GET',
+        '/auth/supervisor/rejected-registrations',
+        authenticated: true,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> checkRegistrationStatus({
+    required String email,
+    required String phone,
+  }) async {
+    return _asObject(
+      await _request(
+        'POST',
+        '/auth/registration-status',
+        body: {
+          'email': email.trim().toLowerCase(),
+          'phone': phone.trim(),
         },
       ),
     );

@@ -46,6 +46,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final TextEditingController _messageController = TextEditingController();
 
+  final ScrollController _scrollController = ScrollController();
+
   final ChatCrypto _crypto = ChatCrypto();
 
   final Map<String, Map<String, dynamic>> _messages = {};
@@ -61,6 +63,8 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isConnecting = false;
   bool _isSending = false;
   bool _isLoadingHistory = false;
+  bool _isLoadingOlderMessages = false;
+  bool _hasMoreOlderMessages = true;
 
   int _connectionGeneration = 0;
 
@@ -102,6 +106,11 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+
+    _scrollController.addListener(
+      _handleScroll,
+    );
+
     _connect();
   }
 
@@ -111,6 +120,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _subscription?.cancel();
     _channel?.sink.close();
     _messageController.dispose();
+    _scrollController.dispose();
 
     super.dispose();
   }
@@ -298,6 +308,62 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
 
+      if (type == 'messages-delivered') {
+        final rawMessages = event['messages'];
+
+        if (rawMessages is! List) {
+          return;
+        }
+
+        for (final rawMessage in rawMessages) {
+          if (rawMessage is! Map) {
+            continue;
+          }
+
+          final message = Map<String, dynamic>.from(rawMessage);
+          final id = message['id'];
+
+          if (id is String && _messages.containsKey(id)) {
+            setState(() {
+              _messages[id] = {
+                ..._messages[id]!,
+                'delivered_at': message['delivered_at'],
+              };
+            });
+          }
+        }
+
+        return;
+      }
+
+      if (type == 'messages-read') {
+        final rawMessages = event['messages'];
+
+        if (rawMessages is! List) {
+          return;
+        }
+
+        for (final rawMessage in rawMessages) {
+          if (rawMessage is! Map) {
+            continue;
+          }
+
+          final message = Map<String, dynamic>.from(rawMessage);
+          final id = message['id'];
+
+          if (id is String && _messages.containsKey(id)) {
+            setState(() {
+              _messages[id] = {
+                ..._messages[id]!,
+                'read_at': message['read_at'],
+              };
+            });
+          }
+        }
+
+        return;
+      }
+
       if (type == 'error') {
         setState(() {
           _errorMessage = event['detail']?.toString() ??
@@ -352,6 +418,102 @@ class _ChatScreenState extends State<ChatScreen> {
           _isLoadingHistory = false;
         });
       }
+    }
+  }
+
+  Future<void> _loadOlderMessages() async {
+    if (!mounted ||
+        _isLoadingOlderMessages ||
+        _isLoadingHistory ||
+        !_hasMoreOlderMessages ||
+        _messages.isEmpty) {
+      return;
+    }
+
+    final sortedMessages = _sortedMessages();
+
+    if (sortedMessages.isEmpty) {
+      return;
+    }
+
+    final oldestMessage = sortedMessages.last;
+    final oldestMessageId = oldestMessage['id']?.toString() ?? '';
+
+    if (oldestMessageId.isEmpty) {
+      return;
+    }
+
+    setState(() {
+      _isLoadingOlderMessages = true;
+    });
+
+    final previousMaxScroll = _scrollController.hasClients
+        ? _scrollController.position.maxScrollExtent
+        : 0.0;
+
+    try {
+      final olderMessages = await ApiService.instance.getMessages(
+        _conversationId,
+        beforeId: oldestMessageId,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      if (olderMessages.isEmpty) {
+        setState(() {
+          _hasMoreOlderMessages = false;
+          _isLoadingOlderMessages = false;
+        });
+
+        return;
+      }
+
+      setState(() {
+        for (final message in olderMessages) {
+          final id = message['id'];
+
+          if (id is String) {
+            _messages[id] = message;
+            _decryptionCache.remove(id);
+          }
+        }
+
+        _isLoadingOlderMessages = false;
+      });
+
+      if (_scrollController.hasClients) {
+        final newMaxScroll = _scrollController.position.maxScrollExtent;
+
+        final addedScroll = newMaxScroll - previousMaxScroll;
+
+        if (addedScroll > 0) {
+          _scrollController.jumpTo(
+            _scrollController.position.pixels + addedScroll,
+          );
+        }
+      }
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _isLoadingOlderMessages = false;
+      });
+    }
+  }
+
+  void _handleScroll() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+
+    final position = _scrollController.position;
+
+    if (position.pixels >= position.maxScrollExtent - 300) {
+      _loadOlderMessages();
     }
   }
 
@@ -478,29 +640,16 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
 
-      final length = await file.length();
-
-      if (!mounted) {
-        return;
-      }
-
-      if (length == null) {
-        throw const ApiException(
-          'Unable to determine the file size. '
-          'Please choose another file.',
-        );
-      }
-
-      if (length > _maximumAttachmentBytes) {
-        throw const ApiException(
-          'Choose a photo or file no larger than 1 MB.',
-        );
-      }
-
       final bytes = await file.readAsBytes();
 
       if (!mounted) {
         return;
+      }
+
+      if (bytes.isEmpty) {
+        throw const ApiException(
+          'Unable to read the selected file. Please choose another file.',
+        );
       }
 
       if (bytes.length > _maximumAttachmentBytes) {
@@ -628,7 +777,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final directory = await getTemporaryDirectory();
 
       final safeName = filename.replaceAll(
-        RegExp(r'[\\/\x00-\x1F]'),
+        RegExp(r'[\\/ -]'),
         '_',
       );
 
@@ -681,7 +830,7 @@ class _ChatScreenState extends State<ChatScreen> {
   ) async {
     try {
       final safeName = filename.replaceAll(
-        RegExp(r'[\\/\x00-\x1F]'),
+        RegExp(r'[\\/ -]'),
         '_',
       );
 
@@ -883,8 +1032,63 @@ class _ChatScreenState extends State<ChatScreen> {
       return '';
     }
 
-    return '${time.hour.toString().padLeft(2, '0')}:'
-        '${time.minute.toString().padLeft(2, '0')}';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+
+    final hour12 = time.hour % 12 == 0 ? 12 : time.hour % 12;
+    final period = time.hour < 12 ? 'AM' : 'PM';
+
+    return '${time.day} ${months[time.month - 1]} ${time.year}, '
+        '${hour12.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')} $period';
+  }
+
+  Widget _messageStatusTicks(Map<String, dynamic> message) {
+    final mine = message['sender_id'] == _userId;
+
+    if (!mine) {
+      return const SizedBox.shrink();
+    }
+
+    final deliveredAt = message['delivered_at'];
+    final readAt = message['read_at'];
+
+    final isDelivered =
+        deliveredAt != null && deliveredAt.toString().isNotEmpty;
+
+    final isRead = readAt != null && readAt.toString().isNotEmpty;
+
+    if (!isDelivered && !isRead) {
+      return const Padding(
+        padding: EdgeInsets.only(left: 4),
+        child: Icon(
+          Icons.check,
+          size: 14,
+          color: Color(0xFF9FB1C0),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Icon(
+        Icons.done_all,
+        size: 15,
+        color: isRead ? const Color(0xFF4DDC84) : const Color(0xFF9FB1C0),
+      ),
+    );
   }
 
   bool _sameDay(DateTime first, DateTime second) {
@@ -990,16 +1194,45 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             if (time.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(
-                time,
-                style: TextStyle(
-                  color:
-                      mine ? const Color(0xFFB2D3EC) : const Color(0xFF9FB1C0),
-                  fontSize: 10,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    time,
+                    style: TextStyle(
+                      color: mine
+                          ? const Color(0xFFB2D3EC)
+                          : const Color(0xFF9FB1C0),
+                      fontSize: 10,
+                    ),
+                  ),
+                  _messageStatusTicks(message),
+                ],
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOlderMessagesLoader() {
+    if (!_isLoadingOlderMessages) {
+      return const SizedBox.shrink();
+    }
+
+    return const Padding(
+      padding: EdgeInsets.symmetric(
+        vertical: 12,
+      ),
+      child: Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: _accent,
+          ),
         ),
       ),
     );
@@ -1401,6 +1634,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: messages.isEmpty
                             ? _emptyConversation()
                             : ListView.builder(
+                                controller: _scrollController,
                                 reverse: true,
                                 padding: const EdgeInsets.fromLTRB(
                                   10,
@@ -1408,8 +1642,13 @@ class _ChatScreenState extends State<ChatScreen> {
                                   10,
                                   8,
                                 ),
-                                itemCount: messages.length,
+                                itemCount: messages.length +
+                                    (_hasMoreOlderMessages ? 1 : 0),
                                 itemBuilder: (context, index) {
+                                  if (index == messages.length) {
+                                    return _buildOlderMessagesLoader();
+                                  }
+
                                   final message = messages[index];
                                   final date = _messageDate(message);
 

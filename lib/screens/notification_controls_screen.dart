@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/notification_store.dart';
+
 class NotificationControlsScreen extends StatefulWidget {
   const NotificationControlsScreen({super.key});
 
@@ -17,14 +19,22 @@ class _NotificationControlsScreenState
   bool _notificationSound = true;
   bool _hideMessagePreviews = false;
 
+  List<Map<String, dynamic>> _notifications = [];
+
   @override
   void initState() {
     super.initState();
-    _loadPreferences();
+    _loadScreen();
   }
 
-  Future<void> _loadPreferences() async {
+  Future<void> _loadScreen() async {
     final preferences = await SharedPreferences.getInstance();
+
+    final notifications = await NotificationStore.getNotifications();
+
+    if (!mounted) {
+      return;
+    }
 
     setState(() {
       _messageNotifications =
@@ -33,6 +43,7 @@ class _NotificationControlsScreenState
       _hideMessagePreviews =
           preferences.getBool('hide_message_previews') ?? false;
 
+      _notifications = notifications;
       _isLoading = false;
     });
   }
@@ -49,6 +60,48 @@ class _NotificationControlsScreenState
     );
   }
 
+  Future<void> _clearNotifications() async {
+    await NotificationStore.clearNotifications();
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _notifications = [];
+    });
+  }
+
+  String _formatTime(String value) {
+    final time = DateTime.tryParse(value)?.toLocal();
+
+    if (time == null) {
+      return '';
+    }
+
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+
+    final hour12 = time.hour % 12 == 0 ? 12 : time.hour % 12;
+    final period = time.hour < 12 ? 'AM' : 'PM';
+
+    return '${time.day} ${months[time.month - 1]} ${time.year}, '
+        '${hour12.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')} $period';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -56,7 +109,15 @@ class _NotificationControlsScreenState
       appBar: AppBar(
         backgroundColor: const Color(0xFF1E88E5),
         foregroundColor: Colors.white,
-        title: const Text('Notification Controls'),
+        title: const Text('Notifications'),
+        actions: [
+          if (_notifications.isNotEmpty)
+            IconButton(
+              tooltip: 'Clear notifications',
+              onPressed: _clearNotifications,
+              icon: const Icon(Icons.delete_outline_rounded),
+            ),
+        ],
       ),
       body: _isLoading
           ? const Center(
@@ -67,6 +128,108 @@ class _NotificationControlsScreenState
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (_notifications.isEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Column(
+                      children: [
+                        Icon(
+                          Icons.notifications_none_rounded,
+                          size: 44,
+                          color: Color(0xFF1E88E5),
+                        ),
+                        SizedBox(height: 12),
+                        Text(
+                          'No notifications yet',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF263238),
+                          ),
+                        ),
+                        SizedBox(height: 6),
+                        Text(
+                          'Zone-change messages from your Supervisor '
+                          'will appear here.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF78909C),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else ...[
+                  for (final notification in _notifications)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFE3F2FD),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.swap_horiz_rounded,
+                              color: Color(0xFF1E88E5),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  notification['title']?.toString() ??
+                                      'Zone changed',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF263238),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  notification['message']?.toString() ?? '',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    height: 1.4,
+                                    color: Color(0xFF455A64),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _formatTime(
+                                    notification['created_at']?.toString() ??
+                                        '',
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF90A4AE),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 16),
                 _NotificationCard(
                   title: 'Message notifications',
                   subtitle: 'Show alerts when new messages arrive',
@@ -111,22 +274,6 @@ class _NotificationControlsScreenState
                       value,
                     );
                   },
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: const Text(
-                    'These preferences are saved on this device. '
-                    'Background notifications are not enabled yet.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF78909C),
-                    ),
-                  ),
                 ),
               ],
             ),

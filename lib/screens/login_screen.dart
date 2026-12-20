@@ -2,9 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
 import 'admin_dashboard_screen.dart';
+import 'forensic_dashboard_screen.dart';
 import 'forgot_password_screen.dart';
 import 'guard_dashboard_screen.dart';
 import 'register_screen.dart';
+import 'registration_status_screen.dart';
+import 'supervisor_dashboard_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -35,7 +38,57 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String? _errorMessage;
 
-  bool get _isAdmin => widget.role.toUpperCase() == 'ADMIN';
+  String get _role {
+    return widget.role.toUpperCase();
+  }
+
+  bool get _isGuard {
+    return _role == 'GUARD';
+  }
+
+  bool get _isAdmin {
+    return _role == 'ADMIN';
+  }
+
+  bool get _isSupervisor {
+    return _role == 'SUPERVISOR';
+  }
+
+  bool get _isForensicOfficer {
+    return _role == 'FORENSIC_OFFICER';
+  }
+
+  String get _roleTitle {
+    if (_isAdmin) {
+      return 'Administrator sign in';
+    }
+
+    if (_isSupervisor) {
+      return 'Supervisor sign in';
+    }
+
+    if (_isForensicOfficer) {
+      return 'Forensic officer sign in';
+    }
+
+    return 'Guard sign in';
+  }
+
+  String get _headerTitle {
+    if (_isAdmin) {
+      return 'Manage your workspace.\nReview incidents securely.';
+    }
+
+    if (_isSupervisor) {
+      return 'Review reports.\nSupport your guards.';
+    }
+
+    if (_isForensicOfficer) {
+      return 'Investigate cases.\nProduce secure reports.';
+    }
+
+    return 'Connect with your team.\nKeep every conversation secure.';
+  }
 
   @override
   void dispose() {
@@ -66,7 +119,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final user = await ApiService.instance.login(
         identifier: _identifierController.text.trim(),
         password: _passwordController.text,
-        expectedRole: widget.role.toUpperCase(),
+        expectedRole: _role,
       );
 
       if (!mounted) {
@@ -79,6 +132,10 @@ class _LoginScreenState extends State<LoginScreen> {
         dashboard = AdminDashboardScreen(user: user);
       } else if (user['role'] == 'GUARD') {
         dashboard = GuardDashboardScreen(user: user);
+      } else if (user['role'] == 'SUPERVISOR') {
+        dashboard = SupervisorDashboardScreen(user: user);
+      } else if (user['role'] == 'FORENSIC_OFFICER') {
+        dashboard = ForensicDashboardScreen(user: user);
       } else {
         throw const ApiException(
           'This account has an unsupported role.',
@@ -93,6 +150,43 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     } catch (error) {
       if (!mounted) {
+        return;
+      }
+
+      if (error is ApiException &&
+          error.statusCode == 403 &&
+          (error.message
+                  .toLowerCase()
+                  .contains('awaiting supervisor approval') ||
+              error.message
+                  .toLowerCase()
+                  .contains('registration request was rejected'))) {
+        final identifier = _identifierController.text.trim();
+        final isEmail = identifier.contains('@');
+
+        final approved = await Navigator.of(context).push<bool>(
+          MaterialPageRoute<bool>(
+            builder: (_) => RegistrationStatusScreen(
+              initialEmail: isEmail ? identifier : null,
+              initialPhone: isEmail ? null : identifier,
+            ),
+          ),
+        );
+
+        if (!mounted) {
+          return;
+        }
+
+        if (approved == true) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Your account is approved. Please log in.',
+              ),
+            ),
+          );
+        }
+
         return;
       }
 
@@ -115,13 +209,51 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    final registered = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
+    final result = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute<Map<String, dynamic>>(
         builder: (_) => const RegisterScreen(),
       ),
     );
 
-    if (!mounted || registered != true) {
+    if (!mounted || result == null) {
+      return;
+    }
+
+    final email = (result['email'] ?? '').toString();
+    final phone = (result['phone'] ?? '').toString();
+
+    setState(() {
+      _errorMessage = null;
+    });
+
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => RegistrationStatusScreen(
+          initialEmail: email,
+          initialPhone: phone,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openRegistrationStatus() async {
+    if (_isLoading) {
+      return;
+    }
+
+    final identifier = _identifierController.text.trim();
+    final isEmail = identifier.contains('@');
+
+    final approved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => RegistrationStatusScreen(
+          initialEmail: isEmail && identifier.isNotEmpty ? identifier : null,
+          initialPhone: !isEmail && identifier.isNotEmpty ? identifier : null,
+        ),
+      ),
+    );
+
+    if (!mounted || approved != true) {
       return;
     }
 
@@ -132,7 +264,7 @@ class _LoginScreenState extends State<LoginScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text(
-          'Your Guard account has been created. Please log in.',
+          'Your account is approved. Please log in.',
         ),
       ),
     );
@@ -235,9 +367,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final identifier = value?.trim() ?? '';
 
     if (identifier.isEmpty) {
-      return _isAdmin
-          ? 'Enter your email address.'
-          : 'Enter your email or phone number.';
+      return 'Enter your email address or phone number.';
     }
 
     return null;
@@ -342,24 +472,8 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
         const SizedBox(height: 34),
-        Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(
-                text: _isAdmin
-                    ? 'Manage your workspace.\n'
-                    : 'Connect with your team.\n',
-              ),
-              TextSpan(
-                text: _isAdmin
-                    ? 'Review incidents securely.'
-                    : 'Keep every conversation secure.',
-                style: const TextStyle(
-                  color: _red,
-                ),
-              ),
-            ],
-          ),
+        Text(
+          _headerTitle,
           style: const TextStyle(
             color: Colors.white,
             fontSize: 26,
@@ -369,7 +483,7 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
         const SizedBox(height: 14),
         Text(
-          _isAdmin ? 'Administrator sign in' : 'Guard sign in',
+          _roleTitle,
           style: const TextStyle(
             color: _mutedText,
             fontSize: 13,
@@ -389,8 +503,7 @@ class _LoginScreenState extends State<LoginScreen> {
           TextFormField(
             controller: _identifierController,
             enabled: !_isLoading,
-            keyboardType:
-                _isAdmin ? TextInputType.emailAddress : TextInputType.text,
+            keyboardType: TextInputType.text,
             textInputAction: TextInputAction.next,
             autocorrect: false,
             enableSuggestions: false,
@@ -400,7 +513,7 @@ class _LoginScreenState extends State<LoginScreen> {
               fontSize: 17,
             ),
             decoration: _inputDecoration(
-              hint: _isAdmin ? 'Email address' : 'Email or phone number',
+              hint: 'Email address or phone number',
             ),
             validator: _validateIdentifier,
           ),
@@ -527,7 +640,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
             ),
           ),
-          if (!_isAdmin) ...[
+          if (_isGuard) ...[
             const SizedBox(height: 28),
             Center(
               child: TextButton(
@@ -543,6 +656,25 @@ class _LoginScreenState extends State<LoginScreen> {
                   'Create an account',
                   style: TextStyle(
                     fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            Center(
+              child: TextButton(
+                onPressed: _isLoading ? null : _openRegistrationStatus,
+                style: TextButton.styleFrom(
+                  foregroundColor: _mutedText,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 8,
+                  ),
+                ),
+                child: const Text(
+                  'Check registration status',
+                  style: TextStyle(
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
                 ),

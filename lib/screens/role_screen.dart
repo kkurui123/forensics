@@ -72,7 +72,8 @@ class RoleScreen extends StatelessWidget {
         ),
         SizedBox(height: 18),
         Text(
-          'Sign in to message your team or manage incident reports.',
+          'Sign in to message your team, review incidents, '
+          'investigate cases, or manage the platform.',
           style: TextStyle(
             color: _mutedText,
             fontSize: 15,
@@ -180,9 +181,23 @@ class RoleScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         _buildRoleCard(
+          icon: Icons.supervisor_account_rounded,
+          title: 'Supervisor',
+          subtitle: 'Approve guards, review incidents, and update zones.',
+          onTap: () => _openLogin(context, 'SUPERVISOR'),
+        ),
+        const SizedBox(height: 16),
+        _buildRoleCard(
+          icon: Icons.search_rounded,
+          title: 'Forensic Officer',
+          subtitle: 'Classify and investigate incident reports.',
+          onTap: () => _openLogin(context, 'FORENSIC_OFFICER'),
+        ),
+        const SizedBox(height: 16),
+        _buildRoleCard(
           icon: Icons.admin_panel_settings_outlined,
           title: 'Administrator',
-          subtitle: 'Manage users and review incident reports.',
+          subtitle: 'Manage users and oversee incident reports.',
           onTap: () => _openLogin(context, 'ADMIN'),
         ),
         const SizedBox(height: 32),
@@ -200,31 +215,6 @@ class RoleScreen extends StatelessWidget {
             ),
             child: const Text(
               'Continue as Guard',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        SizedBox(
-          height: 56,
-          child: OutlinedButton(
-            onPressed: () => _openLogin(context, 'ADMIN'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: const BorderSide(
-                color: Colors.white,
-                width: 1.2,
-              ),
-              shape: const StadiumBorder(),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 24,
-              ),
-            ),
-            child: const Text(
-              'Continue as Admin',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w500,

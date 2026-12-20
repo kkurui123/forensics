@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/api_service.dart';
+import 'guard_help_screen.dart';
 import 'notification_controls_screen.dart';
 import 'role_screen.dart';
 
@@ -42,6 +43,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
   late String _profilePhotoUrl;
 
   bool _isUploadingPhoto = false;
+  bool _isSavingProfile = false;
 
   @override
   void initState() {
@@ -68,6 +70,269 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
     );
   }
 
+  void _openHelp() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const GuardHelpScreen(),
+      ),
+    );
+  }
+
+  Future<void> _editProfileField({
+    required String title,
+    required String label,
+    required String currentValue,
+    required bool isEmail,
+    required Future<void> Function(
+      String value,
+    ) onSave,
+  }) async {
+    final controller = TextEditingController(
+      text: currentValue,
+    );
+
+    final formKey = GlobalKey<FormState>();
+
+    final newValue = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: _card,
+          title: Text(
+            title,
+            style: const TextStyle(
+              color: Colors.white,
+            ),
+          ),
+          content: Form(
+            key: formKey,
+            child: TextFormField(
+              controller: controller,
+              keyboardType:
+                  isEmail ? TextInputType.emailAddress : TextInputType.text,
+              style: const TextStyle(
+                color: Colors.black,
+                fontSize: 16,
+              ),
+              cursorColor: Colors.black,
+              decoration: InputDecoration(
+                labelText: label,
+                labelStyle: const TextStyle(
+                  color: Colors.black54,
+                ),
+                floatingLabelStyle: const TextStyle(
+                  color: Colors.black87,
+                ),
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 18,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(
+                    12,
+                  ),
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(
+                    12,
+                  ),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(
+                    12,
+                  ),
+                  borderSide: const BorderSide(
+                    color: Color(
+                      0xFF1673B8,
+                    ),
+                    width: 1.5,
+                  ),
+                ),
+                errorBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(
+                    12,
+                  ),
+                  borderSide: const BorderSide(
+                    color: Color(
+                      0xFFD32F2F,
+                    ),
+                  ),
+                ),
+                focusedErrorBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(
+                    12,
+                  ),
+                  borderSide: const BorderSide(
+                    color: Color(
+                      0xFFD32F2F,
+                    ),
+                    width: 1.5,
+                  ),
+                ),
+                errorStyle: const TextStyle(
+                  color: Color(
+                    0xFFD32F2F,
+                  ),
+                ),
+              ),
+              validator: (value) {
+                final text = value?.trim() ?? '';
+
+                if (text.isEmpty) {
+                  return 'Enter $label.';
+                }
+
+                if (isEmail && !text.contains('@')) {
+                  return 'Enter a valid email address.';
+                }
+
+                return null;
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(
+                  dialogContext,
+                ).pop();
+              },
+              child: const Text(
+                'Cancel',
+                style: TextStyle(
+                  color: _accent,
+                ),
+              ),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: _accent,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                if (!formKey.currentState!.validate()) {
+                  return;
+                }
+
+                Navigator.of(
+                  dialogContext,
+                ).pop(
+                  controller.text.trim(),
+                );
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (newValue == null || newValue == currentValue) {
+      return;
+    }
+
+    await onSave(newValue);
+  }
+
+  Future<void> _updateFullName(
+    String value,
+  ) async {
+    await _saveProfile(
+      fullName: value,
+    );
+  }
+
+  Future<void> _updateEmail(
+    String value,
+  ) async {
+    await _saveProfile(
+      email: value,
+    );
+  }
+
+  Future<void> _updatePhone(
+    String value,
+  ) async {
+    await _saveProfile(
+      phone: value,
+    );
+  }
+
+  Future<void> _saveProfile({
+    String? fullName,
+    String? email,
+    String? phone,
+  }) async {
+    if (_isSavingProfile) {
+      return;
+    }
+
+    setState(() {
+      _isSavingProfile = true;
+    });
+
+    try {
+      final updatedUser = await ApiService.instance.updateProfile(
+        fullName: fullName ?? _fullName,
+        email: email ?? _email,
+        phone: phone ?? _phone,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _fullName = (updatedUser['full_name'] ?? _fullName).toString();
+        _email = (updatedUser['email'] ?? _email).toString();
+        _phone = (updatedUser['phone'] ?? _phone).toString();
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: _card,
+          content: Text(
+            'Profile updated successfully.',
+            style: TextStyle(
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      final message = error is ApiException
+          ? error.message
+          : 'Could not update your profile. '
+              'Please try again.';
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: _card,
+          content: Text(
+            message,
+            style: const TextStyle(
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSavingProfile = false;
+        });
+      }
+    }
+  }
+
   Future<void> _changeProfilePhoto() async {
     if (_isUploadingPhoto) {
       return;
@@ -86,7 +351,9 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(height: 14),
+              const SizedBox(
+                height: 14,
+              ),
               const Text(
                 'Change profile photo',
                 style: TextStyle(
@@ -95,7 +362,9 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(
+                height: 10,
+              ),
               ListTile(
                 leading: const Icon(
                   Icons.photo_library_outlined,
@@ -103,9 +372,14 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                 ),
                 title: const Text(
                   'Choose from gallery',
-                  style: TextStyle(color: Colors.white),
+                  style: TextStyle(
+                    color: Colors.white,
+                  ),
                 ),
-                onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+                onTap: () => Navigator.pop(
+                  sheetContext,
+                  ImageSource.gallery,
+                ),
               ),
               if (!kIsWeb)
                 ListTile(
@@ -115,11 +389,18 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                   ),
                   title: const Text(
                     'Take photo',
-                    style: TextStyle(color: Colors.white),
+                    style: TextStyle(
+                      color: Colors.white,
+                    ),
                   ),
-                  onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+                  onTap: () => Navigator.pop(
+                    sheetContext,
+                    ImageSource.camera,
+                  ),
                 ),
-              const SizedBox(height: 10),
+              const SizedBox(
+                height: 10,
+              ),
             ],
           ),
         );
@@ -146,13 +427,6 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
         _isUploadingPhoto = true;
       });
 
-      debugPrint(
-        'PROFILE PHOTO SELECTED: '
-        'path=${selectedFile.path}, '
-        'name=${selectedFile.name}, '
-        'mimeType=${selectedFile.mimeType}',
-      );
-
       if (!mounted) {
         return;
       }
@@ -160,8 +434,6 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
       final photoUrl = await ApiService.instance.uploadProfilePhoto(
         selectedFile.path,
       );
-
-      debugPrint('UPLOADED PHOTO URL: $photoUrl');
 
       if (!mounted) {
         return;
@@ -176,29 +448,29 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           backgroundColor: _card,
           content: Text(
             'Profile photo updated.',
-            style: TextStyle(color: Colors.white),
+            style: TextStyle(
+              color: Colors.white,
+            ),
           ),
         ),
       );
-    } catch (error, stackTrace) {
-      debugPrint('PROFILE PHOTO ERROR: $error');
-      debugPrint('PROFILE PHOTO STACK: $stackTrace');
-
+    } catch (error) {
       if (!mounted) {
         return;
       }
 
       final message = error is ApiException
           ? error.message
-          : 'Could not update your profile photo: '
-              '${error.runtimeType}: $error';
+          : 'Could not update your profile photo.';
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: _card,
           content: Text(
             message,
-            style: const TextStyle(color: Colors.white),
+            style: const TextStyle(
+              color: Colors.white,
+            ),
           ),
         ),
       );
@@ -219,26 +491,40 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           backgroundColor: _card,
           title: const Text(
             'Logout',
-            style: TextStyle(color: Colors.white),
+            style: TextStyle(
+              color: Colors.white,
+            ),
           ),
           content: const Text(
             'Are you sure you want to log out?',
-            style: TextStyle(color: _muted),
+            style: TextStyle(
+              color: _muted,
+            ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(
+                context,
+                false,
+              ),
               child: const Text(
                 'Cancel',
-                style: TextStyle(color: _accent),
+                style: TextStyle(
+                  color: _accent,
+                ),
               ),
             ),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFEF5350),
+                backgroundColor: const Color(
+                  0xFFEF5350,
+                ),
                 foregroundColor: Colors.white,
               ),
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () => Navigator.pop(
+                context,
+                true,
+              ),
               child: const Text('Logout'),
             ),
           ],
@@ -286,18 +572,10 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
         ? photoUrl
         : '${ApiService.baseUrl}$photoUrl';
 
-    debugPrint('PROFILE PHOTO URL BEING DISPLAYED: $fullUrl');
-
     return Image.network(
       fullUrl,
       fit: BoxFit.cover,
       errorBuilder: (context, error, stackTrace) {
-        debugPrint(
-          'PROFILE PHOTO LOAD ERROR: '
-          'type=${error.runtimeType}, '
-          'error=$error',
-        );
-
         return fallback;
       },
     );
@@ -311,7 +589,9 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           width: 136,
           height: 136,
           decoration: BoxDecoration(
-            color: const Color(0xFF3D6E8F),
+            color: const Color(
+              0xFF3D6E8F,
+            ),
             shape: BoxShape.circle,
             border: Border.all(
               color: _background,
@@ -322,11 +602,15 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           child: _profilePhoto(),
         ),
         Material(
-          color: const Color(0xFF3390EC),
+          color: const Color(
+            0xFF3390EC,
+          ),
           shape: const CircleBorder(),
           child: _isUploadingPhoto
               ? const Padding(
-                  padding: EdgeInsets.all(11),
+                  padding: EdgeInsets.all(
+                    11,
+                  ),
                   child: SizedBox(
                     width: 22,
                     height: 22,
@@ -357,7 +641,12 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+          padding: const EdgeInsets.fromLTRB(
+            18,
+            0,
+            18,
+            8,
+          ),
           child: Text(
             title.toUpperCase(),
             style: const TextStyle(
@@ -371,7 +660,9 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
         Container(
           decoration: BoxDecoration(
             color: _card,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(
+              14,
+            ),
           ),
           child: Column(
             children: children,
@@ -381,13 +672,13 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
     );
   }
 
-  Widget _row({
+  Widget _editableRow({
     required IconData icon,
     required String label,
     required String value,
+    required VoidCallback onTap,
   }) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: const BoxDecoration(
         border: Border(
           bottom: BorderSide(
@@ -395,39 +686,106 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           ),
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
+      child: Material(
+        color: _card,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 8,
+          ),
+          leading: Icon(
             icon,
             color: _muted,
             size: 24,
           ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value.isEmpty ? 'Not provided' : value,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: _muted,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
+          title: Text(
+            value.isEmpty ? 'Not provided' : value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
             ),
           ),
-        ],
+          subtitle: Padding(
+            padding: const EdgeInsets.only(
+              top: 3,
+            ),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: _muted,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          trailing: _isSavingProfile
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: _accent,
+                  ),
+                )
+              : const Icon(
+                  Icons.edit_outlined,
+                  color: _accent,
+                  size: 22,
+                ),
+          onTap: _isSavingProfile ? null : onTap,
+        ),
+      ),
+    );
+  }
+
+  Widget _readOnlyRow({
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    return Container(
+      decoration: const BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: _cardDivider,
+          ),
+        ),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 8,
+        ),
+        leading: Icon(
+          icon,
+          color: _muted,
+          size: 24,
+        ),
+        title: Text(
+          value.isEmpty ? 'Not provided' : value,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(
+            top: 3,
+          ),
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: _muted,
+              fontSize: 13,
+            ),
+          ),
+        ),
+        trailing: const Icon(
+          Icons.lock_outline_rounded,
+          color: _muted,
+          size: 20,
+        ),
       ),
     );
   }
@@ -447,39 +805,44 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           ),
         ),
       ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 8,
-        ),
-        leading: Icon(
-          icon,
-          color: iconColor,
-          size: 26,
-        ),
-        title: Text(
-          title,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
+      child: Material(
+        color: _card,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 8,
           ),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 3),
-          child: Text(
-            subtitle,
+          leading: Icon(
+            icon,
+            color: iconColor,
+            size: 26,
+          ),
+          title: Text(
+            title,
             style: const TextStyle(
-              color: _muted,
-              fontSize: 13,
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
             ),
           ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(
+              top: 3,
+            ),
+            child: Text(
+              subtitle,
+              style: const TextStyle(
+                color: _muted,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          trailing: const Icon(
+            Icons.chevron_right_rounded,
+            color: _muted,
+          ),
+          onTap: onTap,
         ),
-        trailing: const Icon(
-          Icons.chevron_right_rounded,
-          color: _muted,
-        ),
-        onTap: onTap,
       ),
     );
   }
@@ -502,10 +865,17 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+        padding: const EdgeInsets.fromLTRB(
+          14,
+          8,
+          14,
+          24,
+        ),
         children: [
           const SizedBox(height: 8),
-          Center(child: _avatar()),
+          Center(
+            child: _avatar(),
+          ),
           const SizedBox(height: 18),
           Text(
             _fullName,
@@ -525,33 +895,64 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
               fontSize: 15,
             ),
           ),
-          const SizedBox(height: 28),
+          const SizedBox(
+            height: 28,
+          ),
           _section(
             title: 'Account',
             children: [
-              _row(
+              _editableRow(
                 icon: Icons.person_outline_rounded,
                 label: 'Full name',
                 value: _fullName,
+                onTap: () {
+                  _editProfileField(
+                    title: 'Edit full name',
+                    label: 'Full name',
+                    currentValue: _fullName,
+                    isEmail: false,
+                    onSave: _updateFullName,
+                  );
+                },
               ),
-              _row(
+              _editableRow(
                 icon: Icons.email_outlined,
                 label: 'Email',
                 value: _email,
+                onTap: () {
+                  _editProfileField(
+                    title: 'Edit email',
+                    label: 'Email',
+                    currentValue: _email,
+                    isEmail: true,
+                    onSave: _updateEmail,
+                  );
+                },
               ),
-              _row(
+              _editableRow(
                 icon: Icons.phone_outlined,
                 label: 'Phone number',
                 value: _phone,
+                onTap: () {
+                  _editProfileField(
+                    title: 'Edit phone number',
+                    label: 'Phone number',
+                    currentValue: _phone,
+                    isEmail: false,
+                    onSave: _updatePhone,
+                  );
+                },
               ),
-              _row(
+              _readOnlyRow(
                 icon: Icons.location_on_outlined,
-                label: 'Zone',
+                label: 'Zone cannot be changed',
                 value: _zone,
               ),
             ],
           ),
-          const SizedBox(height: 26),
+          const SizedBox(
+            height: 26,
+          ),
           _section(
             title: 'Settings',
             children: [
@@ -561,9 +962,17 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                 subtitle: 'Manage message alerts',
                 onTap: _openNotificationControls,
               ),
+              _actionRow(
+                icon: Icons.help_outline_rounded,
+                title: 'Help & Support',
+                subtitle: 'Learn how to use SecureChat',
+                onTap: _openHelp,
+              ),
             ],
           ),
-          const SizedBox(height: 26),
+          const SizedBox(
+            height: 26,
+          ),
           _section(
             title: 'Session',
             children: [
@@ -571,8 +980,10 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                 icon: Icons.logout_rounded,
                 title: 'Logout',
                 subtitle: 'Sign out of this device',
-                iconColor: const Color(0xFFEF5350),
-                onTap: _isUploadingPhoto ? () {} : _logout,
+                iconColor: const Color(
+                  0xFFEF5350,
+                ),
+                onTap: _isUploadingPhoto || _isSavingProfile ? () {} : _logout,
               ),
             ],
           ),

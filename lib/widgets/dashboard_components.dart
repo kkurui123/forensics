@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../screens/role_screen.dart';
 import '../services/api_service.dart';
+import 'profile_avatar.dart';
 
 // Shared dashboard colors.
 const Color dashboardInk = Color(0xFF153B56);
@@ -69,46 +70,6 @@ class DashboardWelcome extends StatelessWidget {
     this.profilePhotoUrl,
   });
 
-  String get _initial {
-    final name = (fullName ?? email).trim();
-
-    return name.isEmpty ? 'A' : name[0].toUpperCase();
-  }
-
-  Widget _buildAvatar() {
-    final photoUrl = (profilePhotoUrl ?? '').trim();
-
-    if (photoUrl.isEmpty) {
-      return Text(
-        _initial,
-        style: const TextStyle(
-          fontSize: 24,
-          fontWeight: FontWeight.w800,
-          color: dashboardBlue,
-        ),
-      );
-    }
-
-    final fullUrl = photoUrl.startsWith('http')
-        ? photoUrl
-        : '${ApiService.baseUrl}$photoUrl';
-
-    return Image.network(
-      fullUrl,
-      fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) {
-        return Text(
-          _initial,
-          style: const TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.w800,
-            color: dashboardBlue,
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -138,20 +99,12 @@ class DashboardWelcome extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 58,
-                height: 58,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.5),
-                    width: 2,
-                  ),
-                ),
-                child: ClipOval(
-                  child: _buildAvatar(),
-                ),
+              ProfileAvatar(
+                name: fullName ?? email,
+                photoUrl: profilePhotoUrl ?? '',
+                radius: 29,
+                backgroundColor: Colors.white,
+                initialColor: dashboardBlue,
               ),
               const SizedBox(width: 14),
               Expanded(
